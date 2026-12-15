@@ -585,7 +585,12 @@ describe('A conflict card', () => {
 describe('The import panel', () => {
 	const open = async () => {
 		withTickets();
-		render(ImportPanel, { batch: {} as never, onclose: () => {}, onnewtier: () => {} });
+		render(ImportPanel, {
+			batch: {} as never,
+			onclose: () => {},
+			onnewtier: () => {},
+			onnewmethod: () => {}
+		});
 		await settle();
 	};
 	const date = () => screen.getByLabelText('Snapshot date');

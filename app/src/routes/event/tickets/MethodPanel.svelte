@@ -24,10 +24,13 @@
 
 	let {
 		id,
+		name: initialName = '',
 		onclose
 	}: {
 		/** The method being edited; null for a new one. */
 		id: MethodId | null;
+		/** The name a new method starts with, e.g. a payment value from the sheet. */
+		name?: string;
 		onclose: () => void;
 	} = $props();
 
@@ -53,7 +56,7 @@
 	let account = $state<AccountId | null>(null);
 	let makeDefault = $state(false);
 	untrack(() => {
-		name = method?.name ?? '';
+		name = method?.name ?? initialName;
 		aliases = [...(method?.aliases ?? [])];
 		fixed = method?.fixed ?? 0;
 		percent = method?.feeBp ? feeInput(method.feeBp, format) : '';

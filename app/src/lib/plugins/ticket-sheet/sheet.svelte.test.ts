@@ -129,7 +129,19 @@ describe('Its panel', () => {
 		await fireEvent.click(box);
 		await settled();
 		expect(apply).toHaveBeenCalledWith([
-			setColumns({ tier: 'Ticket', order: 'Order ID', orderIds: false })
+			setColumns({ tier: 'Ticket', order: 'Order ID', orderIds: false, payment: '' })
+		]);
+		expect(oncolumns).toHaveBeenCalled();
+	});
+
+	it('reads a payment column once it is named', async () => {
+		const { apply, oncolumns } = panel(true);
+		const field = screen.getByLabelText('payment, optional');
+		await fireEvent.input(field, { target: { value: ' Zahlart ' } });
+		await fireEvent.blur(field);
+		await settled();
+		expect(apply).toHaveBeenCalledWith([
+			setColumns({ tier: 'Ticket', order: 'Order ID', orderIds: true, payment: 'Zahlart' })
 		]);
 		expect(oncolumns).toHaveBeenCalled();
 	});
@@ -164,22 +176,46 @@ describe('A sheet', () => {
 	});
 
 	it('needs no order without order IDs', () => {
-		const sheet = sheetOf(table([['Regular'], ['']]), false);
+		const sheet = sheetOf(table([['Regular'], ['']]), {
+			tier: 'Ticket',
+			order: '',
+			orderIds: false,
+			payment: ''
+		});
 		expect(sheet.batch.tickets).toEqual([{ tier: 'Regular', order: null }]);
 		expect(sheet.problems).toEqual([{ row: 3, problem: 'noTier' }]);
+	});
+
+	it('reads the payment column last, an empty cell leaving the method to the default', () => {
+		const columns = { tier: 'Ticket', order: 'Nr', orderIds: true, payment: 'Zahlart' };
+		expect(columnsRead(columns)).toEqual(['Ticket', 'Nr', 'Zahlart']);
+		const sheet = sheetOf(
+			table([
+				['Regular', '1', 'PayPal'],
+				['Regular', '2', '']
+			]),
+			columns
+		);
+		expect(sheet.batch.tickets).toEqual([
+			{ tier: 'Regular', order: '1', method: 'PayPal' },
+			{ tier: 'Regular', order: '2', method: null }
+		]);
+		const perTier = sheetOf(table([['Regular', 'Card']]), { ...columns, orderIds: false });
+		expect(perTier.batch.tickets).toEqual([{ tier: 'Regular', order: null, method: 'Card' }]);
 	});
 });
 
 describe('The columns', () => {
 	it('default until set, and ignore a record that does not fit', () => {
-		const usual = { tier: 'Ticket', order: 'Order ID', orderIds: true };
+		const usual = { tier: 'Ticket', order: 'Order ID', orderIds: true, payment: '' };
 		expect(columnsOf([])).toEqual(usual);
 		expect(columnsOf([record({ tier: 3 })])).toEqual(usual);
 		// Written before sheets could do without order IDs.
 		expect(columnsOf([record({ tier: 'Kategorie', order: 'Nr' })])).toEqual({
 			tier: 'Kategorie',
 			order: 'Nr',
-			orderIds: true
+			orderIds: true,
+			payment: ''
 		});
 		const off = [record({ tier: 'Ticket', order: 'Nr', orderIds: false })];
 		expect(columnsOf(off).orderIds).toBe(false);
@@ -190,17 +226,21 @@ describe('The columns', () => {
 	});
 
 	it('need two different names, and are copied by a template', () => {
-		const on = { order: 'Nr', orderIds: true };
+		const on = { order: 'Nr', orderIds: true, payment: '' };
 		expect(columnsError({ ...on, tier: ' ' })).not.toBeNull();
 		expect(columnsError({ ...on, tier: 'Ticket', order: ' ticket ' })).not.toBeNull();
 		expect(columnsError({ ...on, tier: 'Ticket' })).toBeNull();
 		// Without order IDs, the order column isn't read.
-		expect(columnsError({ tier: 'Ticket', order: ' ticket ', orderIds: false })).toBeNull();
-		expect(columnsError({ tier: ' ', order: '', orderIds: false })).not.toBeNull();
+		const off = { orderIds: false, payment: '' };
+		expect(columnsError({ ...off, tier: 'Ticket', order: ' ticket ' })).toBeNull();
+		expect(columnsError({ ...off, tier: ' ', order: '' })).not.toBeNull();
+		// The payment column is a third, of its own.
+		expect(columnsError({ ...on, tier: 'Ticket', payment: 'nr' })).not.toBeNull();
+		expect(columnsError({ ...on, tier: 'Ticket', payment: 'Zahlart' })).toBeNull();
 		expect(setColumns({ ...on, tier: ' Ticket ' })).toEqual({
 			key: 'columns',
 			scope: 'setup',
-			value: { tier: 'Ticket', order: 'Nr', orderIds: true }
+			value: { tier: 'Ticket', order: 'Nr', orderIds: true, payment: '' }
 		});
 	});
 });

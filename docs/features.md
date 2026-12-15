@@ -100,9 +100,9 @@ Built-in features switched per event in Settings. Each shows in a marked frame, 
 - An invoice check, which leaves out the deposit category, and Book invoice, which opens the normal expense form filled in (R-DRK-2, R-DRK-8).
 - Pull logged counts from the cost centre's own data source, one per cost centre, reviewing the changes first. A name that matches no product must be mapped once and is then remembered (R-DRK-6). Not yet tried with a real provider.
 
-**Ticket sheet** imports `.ods`, `.xlsx` or `.csv`. It reads only the columns you name, even with other lines above them, and the rest of the file is never stored (R-TKT-3, R-TKT-17).
+**Ticket sheet** imports `.ods`, `.xlsx` or `.csv`. It reads only the columns you name, even with other lines above them, and the rest of the file is never stored (R-TKT-3, R-TKT-17). An optional payment column names each ticket's payment method; left unset, or empty in a row, the ticket is paid the default way.
 
-**Ticket API** pulls tickets from a data source into the same review, with order IDs or, with the Order field left blank, without (R-TKT-3). Not yet tried with a real provider.
+**Ticket API** pulls tickets from a data source into the same review, with order IDs or, with the Order field left blank, without (R-TKT-3). An optional Payment field names each ticket's payment method. Not yet tried with a real provider.
 
 **What if** tries ideas against the forecast on the Budget page, or against the plan while nothing is booked or sold yet, with ticket income as budgeted. Folded, it shows the result they lead to; opened, a bridge shows how the forecast becomes that result, ticket by ticket, price, income and expenses, against a line at zero. Each tier is a row of its places, where a click on a free one sells up to it and steppers change the count and the price of the tickets still to sell; each assumption is a slider, with the lines that scale with it below and their unit prices, which step or open to be typed; each category is a bar on one shared scale, dragged to a new figure or typed, which can't go below what is booked. Every change shows as a chip that undoes it alone. Nothing is saved, and nothing it shows reaches the ledger.
 

@@ -16,7 +16,9 @@ export const ticketApi: Plugin = {
 		fields: [
 			{ key: 'tier', label: 'Tier', usually: 'tier', example: 'Regular' },
 			// Left blank, the tickets count per tier (R-TKT-12).
-			{ key: 'order', label: 'Order', usually: 'order', optional: true, example: '1042' }
+			{ key: 'order', label: 'Order', usually: 'order', optional: true, example: '1042' },
+			// Left blank, or missing on an item, the event's default payment method.
+			{ key: 'payment', label: 'Payment', usually: 'payment', optional: true, example: 'PayPal' }
 		]
 	}
 };

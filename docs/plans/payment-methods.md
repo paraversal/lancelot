@@ -199,6 +199,9 @@ Each phase ends with `just check` passing and the app usable.
    - Ticket sheet plugin: a **payment column** in `TicketColumns`, empty by default, so the column is not read. It is set and validated like the other column names, and listed among the columns read (R-TKT-17).
    - Ticket API plugin: an optional **Payment** field.
    - Import review: tickets per method, tickets that fell back to the default, unknown payment values to map or create, a mixed-method order listed as a problem, a missing method account blocking the import as it does today.
+
+   Done. The sheet's payment column is read last, after the tier and the order, and its name is checked against both. A ticket API source without a Payment field leaves the method out of the batch, like a sheet without the column. In the review, an unknown payment value is mapped like an unknown tier: **Another name of…** adds it to a method's names, **New method** opens the method form with it and comes back to the review. Tickets per method show when the event has more than one method, and the tickets that fell back to the default when the sheet named a method for some but not all.
+
 4. **Planning.** The expected-fee function and actual mix in the core. The budget estimate kind. Break-even. What-if knobs and the fee step. Tier form figures.
 5. **Docs.**
    - Requirements:

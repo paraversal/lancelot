@@ -2,7 +2,7 @@
 	// The sheet's columns, and what came of reading it: the rows that could not be read are listed,
 	// never dropped silently (R-TKT-4). Only these columns are read, the rest of the file never
 	// reaches the event (R-TKT-17). Whether rows have an order ID is set until the first import:
-	// an event's imports either all have them or none do.
+	// an event's imports either all have them or none do. The payment column is optional.
 	import Button from '../../components/Button.svelte';
 	import Panel from '../../components/Panel.svelte';
 	import TextField from '../../components/TextField.svelte';
@@ -83,6 +83,21 @@
 			{/each}
 		</div>
 		{#if columnError}<span class="form-error">{columnError}</span>{/if}
+	</div>
+
+	<div class="labelled">
+		<div class="column">
+			<TextField
+				label="payment, optional"
+				value={columns.payment}
+				placeholder="Not read"
+				oncommit={(v) => setColumn('payment', v ?? '')}
+			/>
+		</div>
+		<span class="hint">
+			Its values name payment methods, as tier names name tiers. Left empty, or empty in a row, the
+			ticket is paid the default way.
+		</span>
 	</div>
 
 	<div class="labelled">

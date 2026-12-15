@@ -1,5 +1,7 @@
 // What a pull means as tickets: one per item (R-TKT-3). With order IDs, an item without one is
 // listed, never dropped silently (R-TKT-4). Without them, the tickets count per tier (R-TKT-12).
+// A Payment field names each ticket's payment method; without one, or blank on an item, the
+// default.
 import type { Pulled, TicketBatch } from '../api';
 
 export type PulledTickets =
@@ -20,7 +22,11 @@ export function ticketsOf(pulled: Pulled, eventOrderIds: boolean | null): Pulled
 	}
 	const tickets = pulled.rows
 		.filter((row) => !orderIds || row.order)
-		.map((row) => ({ tier: row.tier ?? '', order: orderIds ? row.order! : null }));
+		.map((row) => ({
+			tier: row.tier ?? '',
+			order: orderIds ? row.order! : null,
+			...(pulled.fields.includes('payment') ? { method: row.payment || null } : {})
+		}));
 	const problems = [
 		...pulled.problems,
 		...(orderIds ? pulled.missing.filter((m) => m.field === 'order') : [])

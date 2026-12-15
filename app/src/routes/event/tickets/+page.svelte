@@ -52,7 +52,7 @@
 		| { type: 'import'; batch: TicketBatch | null }
 		| { type: 'sale'; id: ManualSaleId | null }
 		| { type: 'cancellation'; id: CancellationId | null }
-		| { type: 'method'; id: MethodId | null }
+		| { type: 'method'; id: MethodId | null; name?: string; then?: TicketBatch | null }
 		| { type: 'shop' };
 	let panel = $state<Open | null>(null);
 	let panelKey = $state(0);
@@ -370,6 +370,7 @@
 				batch={panel.batch}
 				onclose={() => show(null)}
 				onnewtier={(name, batch) => show({ type: 'tier', id: null, name, then: batch })}
+				onnewmethod={(name, batch) => show({ type: 'method', id: null, name, then: batch })}
 			/>
 		{:else if panel?.type === 'sale'}
 			<SalePanel
@@ -380,7 +381,12 @@
 		{:else if panel?.type === 'cancellation'}
 			<CancellationPanel id={panel.id} onclose={() => show(null)} />
 		{:else if panel?.type === 'method'}
-			<MethodPanel id={panel.id} onclose={() => show(null)} />
+			{@const then = panel.then}
+			<MethodPanel
+				id={panel.id}
+				name={panel.name}
+				onclose={() => show(then !== undefined ? { type: 'import', batch: then } : null)}
+			/>
 		{:else if panel?.type === 'shop'}
 			<ShopFeePanel onclose={() => show(null)} />
 		{/if}

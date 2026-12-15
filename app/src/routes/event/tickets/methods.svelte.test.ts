@@ -7,7 +7,9 @@ import type { EventSnapshot } from '#lib/api/generated/EventSnapshot.ts';
 import type { MethodFigures } from '#lib/api/generated/MethodFigures.ts';
 import { session } from '#lib/state/session.svelte.ts';
 import Page from './+page.svelte';
+import type { ImportPreview } from '#lib/api/generated/ImportPreview.ts';
 import CancellationPanel from './CancellationPanel.svelte';
+import ImportPanel from './ImportPanel.svelte';
 import MethodPanel from './MethodPanel.svelte';
 import SalePanel from './SalePanel.svelte';
 import ShopFeePanel from './ShopFeePanel.svelte';
@@ -243,5 +245,79 @@ describe('A cancellation of an order', () => {
 		expect(from.value).toBe('1');
 		await fireEvent.input(screen.getByLabelText('Order ID'), { target: { value: 'A1' } });
 		expect(from.value).toBe('2');
+	});
+});
+
+describe('The import review', () => {
+	const preview = (change: Partial<ImportPreview> = {}): ImportPreview => ({
+		filename: 'sheet.csv',
+		sha256: 'abcdef0123',
+		sameFile: false,
+		previous: null,
+		current: true,
+		tickets: 5,
+		unknown: [],
+		unknownMethods: [],
+		mixedMethods: [],
+		methods: [
+			{ method: 1, count: 2 },
+			{ method: 2, count: 3 }
+		],
+		defaulted: 1,
+		orderIdsDiffer: false,
+		tiers: [],
+		removed: [],
+		receiptsLost: [],
+		...change
+	});
+	const review = (onnewmethod = vi.fn()) => {
+		render(ImportPanel, {
+			batch: { source: 'sheet.csv', sha256: 'abcdef0123', tickets: [] },
+			onclose: () => {},
+			onnewtier: () => {},
+			onnewmethod
+		});
+		return onnewmethod;
+	};
+	const importButton = () => screen.getByRole('button', { name: /^Import/ }) as HTMLButtonElement;
+
+	it('shows the tickets per method and those the sheet named no method for', async () => {
+		open();
+		vi.spyOn(api, 'previewTickets').mockResolvedValue(preview());
+		review();
+		await settled();
+		const paid = [...screen.getByLabelText('Paid with').children].map((c) =>
+			c.textContent?.replace(/\s+/g, ' ').trim()
+		);
+		expect(paid).toEqual([
+			'Default 2',
+			'PayPal 3',
+			'1 ticket names no payment method: paid the default way'
+		]);
+		expect(importButton().disabled).toBe(false);
+	});
+
+	it('maps a payment value to a method as another name of it, or makes a new method', async () => {
+		open();
+		vi.spyOn(api, 'previewTickets').mockResolvedValue(
+			preview({ unknownMethods: [{ name: 'Kreditkarte', rows: 2 }] })
+		);
+		const update = vi.spyOn(api, 'updatePaymentMethod').mockImplementation(unchanged);
+		const onnewmethod = review();
+		await settled();
+		expect(importButton().disabled).toBe(true);
+		expect(screen.getByText('1 payment method to map')).toBeTruthy();
+
+		await fireEvent.change(screen.getByLabelText('Payment method it names'), {
+			target: { value: '2' }
+		});
+		await settled();
+		expect(update.mock.calls[0]).toEqual([
+			2,
+			expect.objectContaining({ name: 'PayPal', aliases: ['PP', 'Kreditkarte'] })
+		]);
+
+		await fireEvent.click(screen.getByRole('button', { name: /New method/ }));
+		expect(onnewmethod).toHaveBeenCalledWith('Kreditkarte', expect.anything());
 	});
 });
