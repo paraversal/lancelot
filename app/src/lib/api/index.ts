@@ -187,6 +187,10 @@ export const api = {
 	deleteReconciliation: (id: ReconciliationId) => call<OpenEvent>('reconciliation_delete', { id }),
 	addPerson: (name: string, person: Person | null = null) =>
 		call<Added>('person_add', { name, person }),
+	/** A supplier whose invoices are paid later. Its details change with `updatePerson`. */
+	addSupplier: (name: string, details: Person | null = null) =>
+		call<Added>('supplier_add', { name, details }),
+	/** A person's or a supplier's name and details. */
 	updatePerson: (id: AccountId, name: string, person: Person) =>
 		call<OpenEvent>('person_update', { id, name, person }),
 	checkIban: (input: string) => call<CheckedIban>('iban_check', { input }),

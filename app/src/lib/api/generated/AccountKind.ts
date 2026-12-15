@@ -3,4 +3,4 @@
 /**
  * See requirements §4.1 and the sign convention in `docs/technical-design.md` §3.1.
  */
-export type AccountKind = "asset" | "person" | "income" | "expense" | "opening";
+export type AccountKind = "asset" | "person" | "supplier" | "income" | "expense" | "opening";

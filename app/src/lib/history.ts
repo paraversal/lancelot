@@ -84,6 +84,7 @@ function rawFields(value: unknown): Field[] {
 class Describer {
 	private names = new Map<string, string>();
 	private incomes = new Set<number>();
+	private suppliers = new Set<number>();
 
 	constructor(
 		private format: NumberFormat,
@@ -121,6 +122,7 @@ class Describer {
 			e.entity === 'txn' || e.entity === 'budget_line' ? value?.description : value?.name;
 		if (typeof name === 'string') this.names.set(`${e.entity}:${e.entityId}`, name);
 		if (e.entity === 'account' && value?.kind === 'income') this.incomes.add(e.entityId);
+		if (e.entity === 'account' && value?.kind === 'supplier') this.suppliers.add(e.entityId);
 	}
 
 	/** One line per account, so an edit shows the accounts that moved, not the whole entry. */
@@ -167,6 +169,7 @@ class Describer {
 					asset: 'Account',
 					opening: 'Opening account',
 					person: 'Person',
+					supplier: 'Supplier',
 					income: 'Income category',
 					expense: 'Expense category'
 				};
@@ -184,7 +187,7 @@ class Describer {
 			case 'person': {
 				const v = value as Person;
 				return {
-					noun: 'Person',
+					noun: this.suppliers.has(id) ? 'Supplier' : 'Person',
 					name: this.named('account', id)!,
 					fields: [
 						field('Holder', v.holder),
@@ -204,6 +207,7 @@ class Describer {
 					fields: [
 						field('Description', v.description),
 						field('Date', this.date(v.date)),
+						field('Due', this.date(v.due ?? null)),
 						field('Counterparty', v.counterparty),
 						...this.lines(v),
 						field('Notes', v.notes)

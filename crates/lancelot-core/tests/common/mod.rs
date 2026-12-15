@@ -59,6 +59,7 @@ pub fn draft(description: &str, entry: Entry) -> TxnDraft {
         notes: None,
         entry,
         total: None,
+        due: None,
     }
 }
 

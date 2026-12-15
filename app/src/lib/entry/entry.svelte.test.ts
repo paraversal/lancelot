@@ -374,6 +374,65 @@ describe('Choosing an account', () => {
 	});
 });
 
+describe('An invoice not paid yet', () => {
+	const metro = 900;
+
+	beforeEach(() => {
+		const withSupplier = structuredClone(snapshot);
+		withSupplier.accounts.push({
+			id: metro,
+			kind: 'supplier',
+			name: 'Metro',
+			role: null,
+			assetType: null,
+			netMovement: false,
+			costCentre: null,
+			balance: 0
+		});
+		session.update({ ...session.event!, snapshot: withSupplier, revision: Date.now() });
+	});
+
+	it('is paid by a supplier and keeps its due date', async () => {
+		const save = vi.spyOn(api, 'saveTxn').mockResolvedValue({
+			...session.event!,
+			revision: Date.now()
+		} as never);
+		vi.spyOn(api, 'parseSum').mockResolvedValue({ cents: 48000, ambiguous: false, terms: 1 });
+		vi.spyOn(api, 'parseDate').mockResolvedValue({ date: '2026-06-24' } as never);
+		render(EntryPanel, props);
+		expect(screen.queryByLabelText('Due')).toBeNull();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Not paid yet' }));
+		await pick('Supplier', 'Metro');
+		await fireEvent.input(screen.getByLabelText('Amount'), { target: { value: '480' } });
+		await pick('Category', snapshot.accounts.find((a) => a.kind === 'expense')!.name);
+		const due = screen.getByLabelText('Due');
+		await fireEvent.input(due, { target: { value: '24.06.2026' } });
+		await fireEvent.blur(due);
+		await fireEvent.click(screen.getByRole('button', { name: /^Save(?! &)/ }));
+		await vi.waitFor(() => expect(save).toHaveBeenCalled());
+		const draft = save.mock.calls[0][0];
+		expect(draft.entry).toMatchObject({ type: 'expense', payer: metro });
+		expect(draft.due).toBe('2026-06-24');
+	});
+
+	it('offers only suppliers to pay it, and people again once it is paid', async () => {
+		render(EntryPanel, props);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Not paid yet' }));
+		await pick('Supplier', 'Metro');
+		expect(screen.getByLabelText<HTMLInputElement>('Supplier').value).toBe('Metro');
+		await fireEvent.blur(screen.getByLabelText('Supplier'));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Paid' }));
+		expect(screen.getByLabelText<HTMLInputElement>('Paid by').value).toBe('');
+		expect(screen.queryByLabelText('Due')).toBeNull();
+	});
+
+	it('is paid with a settle that names the supplier', async () => {
+		render(EntryPanel, { ...props, settle: metro });
+		expect(screen.getByRole('radio', { name: 'Pay invoice' })).toBeTruthy();
+		expect(screen.getByLabelText<HTMLInputElement>('Supplier').value).toBe('Metro');
+	});
+});
+
 describe('Save & next', () => {
 	it('starts the next entry at the amount', async () => {
 		vi.spyOn(api, 'saveTxn').mockResolvedValue({

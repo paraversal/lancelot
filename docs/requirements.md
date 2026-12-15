@@ -36,6 +36,7 @@ Mathematical correctness is **not** a non-goal. It is the top priority.
 | **Bank account**        | The bank account of a related association. Most ticket revenue goes here, some invoices are paid from it, and reimbursements are paid out of it. The group does not control it directly.                                                                                                                                                                                                                               |
 | **Cash box**            | Physical cash. Persists between events in real life; each event sees only an opening and a closing count. An event can have several cash accounts (e.g. the box and a bar till). Cash in someone's pocket is not a cash account; it is that person holding event money.                                                                                                                                                |
 | **Person**              | Someone who advances money, or holds event money (e.g. tickets sold outside the regular channels and paid to their private account), or both. Has bank details. The two amounts net against each other into one balance.                                                                                                                                                                                               |
+| **Supplier**            | A business the event buys from on invoice, such as a caterer. An expense it "pays" is an invoice the event has not paid yet: the event owes the supplier until it pays. Has bank details, like a person, but is not on the payout list.                                                                                                                                                                                |
 | **Ticket tier**         | A ticket type with a fixed price, e.g. "Early Bird €25".                                                                                                                                                                                                                                                                                                                                                               |
 | **Payment method**      | A way tickets are paid, such as PayPal or a bank transfer, with its fee and the account its money arrives in.                                                                                                                                                                                                                                                                                                          |
 | **Shop fee**            | What a ticket shop keeps of every ticket it sells, on top of the payment fee.                                                                                                                                                                                                                                                                                                                                          |
@@ -62,6 +63,7 @@ Account kinds:
 | ------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Asset**           | Bank account, cash box                       | Event money sitting there                                                                                                                                                                         |
 | **Person**          | One per person involved                      | Net balance. Positive: the event owes the person (advances exceed money held). Negative: the person holds event money and owes it to the event. Advances and held money cancel out automatically. |
+| **Supplier**        | One per supplier with invoices               | Net balance. Positive: the event owes the supplier (unpaid invoices). Negative: the supplier was paid more than it invoiced.                                                                      |
 | **Income**          | Tickets, Drink donations, General            | Total earned per category                                                                                                                                                                         |
 | **Expense**         | Kitchen, Drinks, Deposit, Mobility, Venue, … | Total spent per category                                                                                                                                                                          |
 | **Opening balance** | One per event                                | The counterpart for opening counts (e.g. cash box at start)                                                                                                                                       |
@@ -79,6 +81,8 @@ How the real flows map onto this:
 | Food bought from the cash box                                       | Cash box → Expense: Kitchen        |
 | Venue invoice paid by the association                               | Bank account → Expense: Venue      |
 | Anna reimbursed                                                     | Bank account → Person: Anna        |
+| Invoice from Metro for food, to be paid later                       | Supplier: Metro → Expense: Kitchen |
+| Metro's invoice paid from the Bank account                          | Bank account → Supplier: Metro     |
 | Drink donations collected in cash                                   | Income: Drink donations → Cash box |
 
 (Arrows show the direction money moves. The implementation stores signed amounts. The arrows are only for readability.)
@@ -206,6 +210,13 @@ Example of netting: Bob received €300 of ticket money and advanced €120 for 
 - **R-PER-5** After the payout list has been paid, the user can record the reimbursements of the people they tick in one action, from one account. Nobody starts ticked, and all can be ticked or unticked at once; each name and IBAN copies on a click. Someone with no method can't be included.
 - **R-PER-6** Optional, later: export the payout list as SEPA pain.001 XML for batch upload.
 
+#### Suppliers and unpaid invoices
+
+- **R-SUP-1** Per event: suppliers with the same details as a person (R-PER-1), added on the People page or from the expense form. They are listed apart from people and are not on the payout or repayment lists.
+- **R-SUP-2** An expense can be entered as **not paid yet**: a supplier pays it, and it can carry a due date. It counts as an expense from its own date, so the result and the budget include it straight away.
+- **R-SUP-3** Paying a supplier is a settle (R-TX-4). Payments pay the supplier's oldest invoices first, so an invoice is open until everything before it is paid. Per supplier: what it invoiced, what was paid, what is still unpaid, and each open invoice with its due date.
+- **R-SUP-4** The Overview shows how many invoices are unpaid, what is still open of them and how many are past their due date, with a way to pay them. Where the money is shows the unpaid invoices, and any credit with a supplier, so the total still equals the result.
+
 ### 5.8 Cost centres
 
 - **R-CC-1** Any transaction line or budget line can be tagged with a cost centre. Each cost centre has its own P&L: income minus expenses tagged to it. Each has its own page, listed in the sidebar under the pages: income, expenses, result and the tagged lines.
@@ -231,7 +242,7 @@ The plugin is called **Stock and sales**. It is optional: Settings → Plugins s
 - **R-SET-2** Plan vs actual summary.
 - **R-SET-3** P&L per cost centre.
 - **R-SET-4** **Final balance:** the balance per asset account (Bank account net movement, and the cash box with its closing count and any discrepancy). This is the event's final state.
-- **R-SET-5** **Open items:** persons with a non-zero net balance (in either direction), missing receipts, unresolved reconciliation mismatches, and unresolved ticket import conflicts.
+- **R-SET-5** **Open items:** persons with a non-zero net balance (in either direction), unpaid invoices, suppliers paid more than they invoiced, missing receipts, unresolved reconciliation mismatches, and unresolved ticket import conflicts.
 - **R-SET-6** Export as PDF (human-readable, with the receipts) and CSV (raw transactions, one row per line).
 - **R-SET-7** An event can only move to **Closed** when there are no open items. Each blocker can be overridden explicitly with a note. After reopening, the notes are kept and fill in the items that still match when the event is closed again.
 - **R-SET-8** Once an event is closed, Lancelot shows its final balance indefinitely. What happens to the money afterwards (e.g. moving cash or surplus elsewhere) is outside Lancelot's scope and is not modelled.

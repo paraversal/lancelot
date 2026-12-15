@@ -96,7 +96,11 @@ pub fn payouts(book: &Book) -> Result<Payouts, MoneyError> {
     let event = &book.event().details.name;
     let mut payouts = Vec::new();
     let mut repayments = Vec::new();
-    for (account, person) in book.persons() {
+    // Suppliers are paid through their invoices, not the payout list.
+    let people = book
+        .persons()
+        .filter(|(a, _)| a.kind == crate::model::AccountKind::Person);
+    for (account, person) in people {
         let net = ledger.person(account.id).map(|p| p.net).unwrap_or_default();
         if net.is_positive() {
             let other_method = person.other_method.clone();

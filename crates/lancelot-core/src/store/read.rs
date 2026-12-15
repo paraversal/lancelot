@@ -88,7 +88,7 @@ pub(crate) fn accounts(conn: &Connection) -> Result<BTreeMap<AccountId, Account>
 /// All transactions with their lines, ordered by id and line position.
 pub(crate) fn txns(conn: &Connection) -> Result<Vec<Txn>, StoreError> {
     let mut stmt = conn
-        .prepare("SELECT id, kind, date, description, counterparty, notes, origin, origin_id FROM txn ORDER BY id")?;
+        .prepare("SELECT id, kind, date, description, counterparty, notes, origin, origin_id, due_on FROM txn ORDER BY id")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             (
@@ -100,11 +100,12 @@ pub(crate) fn txns(conn: &Connection) -> Result<Vec<Txn>, StoreError> {
                 r.get::<_, Option<String>>(5)?,
             ),
             (r.get::<_, String>(6)?, r.get::<_, Option<i64>>(7)?),
+            r.get::<_, Option<String>>(8)?,
         ))
     })?;
     let mut txns = BTreeMap::new();
     for row in rows {
-        let ((id, kind, date, description, counterparty, notes), origin) = row?;
+        let ((id, kind, date, description, counterparty, notes), origin, due) = row?;
         let origin = match origin {
             (o, None) if o == "manual" => Origin::Manual,
             (o, Some(method)) if o == "ticket_import" => Origin::TicketImport {
@@ -134,6 +135,7 @@ pub(crate) fn txns(conn: &Connection) -> Result<Vec<Txn>, StoreError> {
                 notes,
                 lines: Vec::new(),
                 origin,
+                due: due.as_deref().map(text_date).transpose()?,
             },
         );
     }

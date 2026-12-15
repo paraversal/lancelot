@@ -1,11 +1,14 @@
 <script lang="ts">
 	// One person: contact details and how they are reimbursed, what the event owes them (or they owe), and their
 	// running balance (R-PER-3). "Edit" turns the panel into the form; "Settle" opens the
-	// settle entry, filled in from the balance.
+	// settle entry, filled in from the balance. A supplier shows the same way, with its unpaid
+	// invoices, and "Pay" settles them.
 	import { goto } from '$app/navigation';
 	import { api, ApiError } from '#lib/api/index.ts';
 	import type { Person } from '#lib/api/generated/Person.ts';
 	import type { PersonView } from '#lib/api/generated/PersonView.ts';
+	import type { SupplierView } from '#lib/api/generated/SupplierView.ts';
+	import { dueText } from '#lib/invoices.ts';
 	import Button from '#lib/components/Button.svelte';
 	import IbanField from '#lib/components/IbanField.svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -19,11 +22,13 @@
 
 	let {
 		person,
+		supplier = false,
 		editing = $bindable(false),
 		onclose,
 		onsettle
 	}: {
-		person: PersonView;
+		person: PersonView | SupplierView;
+		supplier?: boolean;
 		editing?: boolean;
 		onclose: () => void;
 		onsettle: () => void;
@@ -32,7 +37,14 @@
 	const snapshot = $derived(session.event!.snapshot);
 	const format = $derived(session.format);
 	const net = $derived(person.summary.net);
-	const first = $derived(person.name.split(' ')[0]);
+	// A supplier is a business: its full name reads better than the first word.
+	const first = $derived(supplier ? person.name : person.name.split(' ')[0]);
+	const payBy = $derived(supplier ? 'Pay by' : 'Reimburse by');
+	const invoices = $derived(
+		snapshot.openInvoices
+			.filter((i) => i.supplier === person.account)
+			.map((i) => ({ ...i, txn: snapshot.txns.find((t) => t.id === i.txn)! }))
+	);
 	let error = $state<{ field: string | null; message: string } | null>(null);
 
 	const iban = $derived(person.iban ? person.iban.replace(/(.{4})/g, '$1 ').trim() : null);
@@ -84,7 +96,8 @@
 			if (txn?.entry?.type === 'settle') {
 				const { account, direction } = txn.entry;
 				const name = snapshot.accounts.find((a) => a.id === account)?.name ?? '';
-				title = `${direction === 'reimburse' ? 'Reimbursed' : 'Paid back'} · ${name}`;
+				const out = supplier ? 'Paid' : 'Reimbursed';
+				title = `${direction === 'reimburse' ? out : 'Paid back'} · ${name}`;
 			}
 			return { ...e, title, date: txn?.date ?? '', settle: txn?.kind === 'settle' };
 		})
@@ -107,9 +120,9 @@
 	{#if editing}
 		<TextField label="Name" value={person.name} required oncommit={(v) => v && save(v)} />
 		<div class="labelled">
-			<span class="form-label">Reimburse by</span>
+			<span class="form-label">{payBy}</span>
 			<Segmented
-				label="Reimburse by"
+				label={payBy}
 				value={method}
 				onchange={chooseMethod}
 				options={[
@@ -154,7 +167,7 @@
 	{:else}
 		{#if error}<p class="form-error">{error.message}</p>{/if}
 		<section>
-			<span class="form-label">Reimburse by</span>
+			<span class="form-label">{payBy}</span>
 			{#if person.otherMethod}
 				<strong class="method">{person.otherMethod}</strong>
 			{:else if iban}
@@ -184,6 +197,24 @@
 			{/if}
 		</section>
 
+		{#if invoices.length}
+			<div class="entries">
+				<div class="entries-head"><span>unpaid</span></div>
+				{#each invoices as i (i.txn.id)}
+					{@const due = dueText(i.due, format)}
+					<button type="button" class="entry" onclick={() => goto(`/event/ledger?txn=${i.txn.id}`)}>
+						<span class="date">{shortDate(i.date)}</span>
+						<span class="title"
+							>{i.txn.description || 'Invoice'}{#if due}<span class:attention={due.overdue}
+									>{' · '}{due.text}</span
+								>{/if}</span
+						>
+						<span class="running">{formatPlain(i.open, format)}</span>
+					</button>
+				{/each}
+			</div>
+		{/if}
+
 		{#if entries.length}
 			<div class="entries">
 				<div class="entries-head"><span>balance</span></div>
@@ -207,7 +238,7 @@
 		{:else}
 			{#if net !== 0}
 				<Button kind="primary" onclick={onsettle}>
-					{net > 0 ? 'Settle' : 'Repaid'}
+					{net > 0 ? (supplier ? 'Pay' : 'Settle') : supplier ? 'Paid back' : 'Repaid'}
 					{formatAmount(net, format, 'magnitude')}
 				</Button>
 			{/if}

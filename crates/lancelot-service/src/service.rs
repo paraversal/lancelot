@@ -1099,6 +1099,7 @@ mod tests {
                 ],
             },
             total: Some(cents(31_240)),
+            due: None,
         };
         let saved = s.save_txn(&draft, None, &[], &[]).unwrap();
         let txn = &saved.event.snapshot.txns[0];
@@ -1151,6 +1152,7 @@ mod tests {
                 }],
             },
             total: None,
+            due: None,
         };
         let saved = s
             .save_txn(&draft, None, std::slice::from_ref(&receipt), &[])
@@ -1534,6 +1536,7 @@ mod tests {
                 }],
             },
             total: None,
+            due: None,
         };
         s.save_txn(&draft, None, &[], &[]).unwrap();
 

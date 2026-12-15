@@ -1,6 +1,7 @@
 <script lang="ts">
 	// People (R-PER-3): advanced, held, settled and the net balance per person, with totals.
-	// A person opens in the panel; "Settle" there opens the settle entry.
+	// A person opens in the panel; "Settle" there opens the settle entry. Suppliers follow, with
+	// what they invoiced, what was paid and what the event still owes them.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -9,6 +10,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import EntryPanel from '#lib/entry/EntryPanel.svelte';
 	import { formatAmount } from '#lib/format.ts';
+	import { dueText } from '#lib/invoices.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import NewPersonPanel from './NewPersonPanel.svelte';
 	import PersonPanel from './PersonPanel.svelte';
@@ -17,37 +19,50 @@
 	const format = $derived(session.format);
 	const people = $derived([...snapshot.persons].sort((a, b) => a.name.localeCompare(b.name)));
 	const totals = $derived(snapshot.personTotals);
+	const suppliers = $derived([...snapshot.suppliers].sort((a, b) => a.name.localeCompare(b.name)));
+	// The earliest due date a supplier's unpaid invoices have.
+	const nextDue = (id: number) =>
+		dueText(snapshot.openInvoices.find((i) => i.supplier === id && i.due)?.due ?? null, format);
 
 	let selected = $state<number | null>(null);
 	let editing = $state(false);
 	let settling = $state(false);
 	// A person is written only once their name is saved; until then this is a blank panel.
-	let creating = $state(false);
-	const person = $derived(people.find((p) => p.account === selected) ?? null);
+	let creating = $state<'person' | 'supplier' | null>(null);
+	const person = $derived(
+		people.find((p) => p.account === selected) ??
+			suppliers.find((p) => p.account === selected) ??
+			null
+	);
+	const isSupplier = $derived(suppliers.some((p) => p.account === selected));
+	// Both lists, in the order they show, for the arrow keys.
+	const rows = $derived([...people, ...suppliers]);
 
 	const cell = (c: number) => (c === 0 ? '–' : formatAmount(c, format));
 
-	// Opened from the overview's open items: `/event/people?person=7`, and from a payout without a
-	// method straight into editing: `/event/people?person=7&edit`.
+	// Opened from the overview's open items: `/event/people?person=7` (a supplier too), from a
+	// payout without a method straight into editing: `/event/people?person=7&edit`, and from the
+	// unpaid invoices straight into paying them: `/event/people?person=9&pay`.
 	onMount(() => {
 		const id = Number(page.url.searchParams.get('person'));
-		if (!people.some((p) => p.account === id)) return;
+		if (!rows.some((p) => p.account === id)) return;
 		open(id);
 		editing = page.url.searchParams.has('edit') && !session.closed;
+		settling = page.url.searchParams.has('pay') && !session.closed;
 	});
 
 	function open(id: number) {
 		selected = id;
 		editing = false;
 		settling = false;
-		creating = false;
+		creating = null;
 	}
 
-	function add() {
+	function add(kind: 'person' | 'supplier') {
 		selected = null;
 		editing = false;
 		settling = false;
-		creating = true;
+		creating = kind;
 	}
 
 	function keydown(e: KeyboardEvent) {
@@ -57,14 +72,14 @@
 			target?.closest('input, textarea, select') ||
 			e.metaKey ||
 			e.ctrlKey ||
-			!people.length
+			!rows.length
 		)
 			return;
 		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
 		e.preventDefault();
-		const at = people.findIndex((p) => p.account === selected);
-		const next = e.key === 'ArrowDown' ? Math.min(people.length - 1, at + 1) : Math.max(0, at - 1);
-		open(people[next].account);
+		const at = rows.findIndex((p) => p.account === selected);
+		const next = e.key === 'ArrowDown' ? Math.min(rows.length - 1, at + 1) : Math.max(0, at - 1);
+		open(rows[next].account);
 	}
 </script>
 
@@ -87,8 +102,15 @@
 					</Button>
 				{/if}
 				{#if !session.closed}
-					<Button kind="primary" icon="plus" label="Person" hint="New person" onclick={add}
-						>Person</Button
+					<Button icon="plus" label="Supplier" hint="New supplier" onclick={() => add('supplier')}
+						>Supplier</Button
+					>
+					<Button
+						kind="primary"
+						icon="plus"
+						label="Person"
+						hint="New person"
+						onclick={() => add('person')}>Person</Button
 					>
 				{/if}
 			</div>
@@ -136,10 +158,45 @@
 				</div>
 			</div>
 		{/if}
+
+		{#if suppliers.length}
+			<div class="rows" role="table" aria-label="Suppliers">
+				<div class="row head" role="row">
+					<span class="name"><h2>Suppliers</h2></span>
+					<span class="num">Invoiced</span>
+					<span class="num minor">Paid</span>
+					<span class="balance">Unpaid</span>
+				</div>
+				{#each suppliers as p (p.account)}
+					{@const due = p.summary.net > 0 ? nextDue(p.account) : null}
+					<button
+						type="button"
+						class="row"
+						class:selected={selected === p.account}
+						role="row"
+						onclick={() => open(p.account)}
+					>
+						<span class="name">
+							<span class="person">{p.name}</span>
+							{#if due}
+								<span class="due" class:missing={due.overdue}>{due.text}</span>
+							{/if}
+						</span>
+						<span class="num">{cell(p.summary.invoiced)}</span>
+						<span class="num minor">{cell(p.summary.paid)}</span>
+						<span class="balance"><BalanceCell net={p.summary.net} {format} /></span>
+					</button>
+				{/each}
+			</div>
+		{/if}
 	</section>
 
 	{#if creating}
-		<NewPersonPanel onclose={() => (creating = false)} oncreated={() => (creating = false)} />
+		<NewPersonPanel
+			supplier={creating === 'supplier'}
+			onclose={() => (creating = null)}
+			oncreated={() => (creating = null)}
+		/>
 	{:else if person && settling}
 		{#key person.account}
 			<EntryPanel
@@ -155,6 +212,7 @@
 		{#key person.account}
 			<PersonPanel
 				{person}
+				supplier={isSupplier}
 				bind:editing
 				onclose={() => (selected = null)}
 				onsettle={() => (settling = true)}
@@ -318,6 +376,20 @@
 		.balance {
 			width: 120px;
 		}
+	}
+
+	h2 {
+		margin: 0;
+		font-size: var(--type-md);
+		font-weight: 600;
+		color: var(--color-ink);
+	}
+
+	.due {
+		flex: none;
+		white-space: nowrap;
+		font-size: var(--type-xs);
+		color: var(--color-ink-muted);
 	}
 
 	.muted {

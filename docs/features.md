@@ -17,10 +17,11 @@ No real event has been run in the app yet. That is the next test on the roadmap:
 
 ## Entering money
 
-- Four forms: expense, income, transfer between any two accounts, and settling a person (R-TX-3).
+- Four forms: expense, income, transfer between any two accounts, and settling a person or a supplier (R-TX-3).
+- An expense can be marked Not paid yet: a supplier pays it, with an optional due date, and it counts towards the result straight away (R-SUP-2).
 - One receipt can be split over several categories, and the lines must add up exactly (R-TX-2).
 - Each line can link to a budget line and carry a cost centre. Choosing a budget line sets the line's category and cost centre (R-BUD-2, R-CC-1).
-- People and categories can be added from the form itself.
+- People, suppliers and categories can be added from the form itself.
 - Entries can be edited and deleted until the event is closed. Every change is written to a change log, which the History page shows with its before and after values and a search (R-TX-6).
 - Amount fields accept both number formats, add up sums like `1,29+1,49`, and show what they read before saving (R-NF-8).
 
@@ -53,6 +54,7 @@ No real event has been run in the app yet. That is the next test on the roadmap:
 - Payout list with reimbursement method and amount, and account holder and reference for a bank transfer, as CSV or PDF, with the advances behind it as an optional appendix (R-PER-4).
 - Record the whole payout list as paid in one action (R-PER-5).
 - Repayment list of the people who owe the event, with Repaid per person (R-PER-7).
+- Suppliers on the People page, with what each invoiced, what was paid, what is unpaid and when the next invoice is due. A supplier's panel lists its open invoices, and Pay settles them, oldest first (R-SUP-1, R-SUP-3).
 
 ## Budget
 
@@ -117,7 +119,8 @@ Built-in features switched per event in Settings. Each shows in a marked frame, 
 ## Settling and closing
 
 - The Overview shows the result, money in and out by category, where the money is, the forecast and the tickets (R-SET-1, R-SET-4).
-- Open items, each leading to its fix: non-zero balances, missing receipts, statement mismatches and ticket conflicts (R-SET-5).
+- Open items, each leading to its fix: non-zero balances, unpaid invoices, missing receipts, statement mismatches and ticket conflicts (R-SET-5).
+- A notice on the Overview while invoices are unpaid: how many, what is open of them and how many are overdue, with Pay (R-SUP-4).
 - Closing is blocked by open items, and each can be accepted with a note. A closed event is read-only, though its receipts can still be previewed, and shows its final balance. It can be reopened, keeping the notes (R-EVT-2, R-SET-7, R-SET-8).
 - The settlement report has the categories, plan against actual, each cost centre, the final balance, every entry and the receipts, and is saved as PDF from the print dialog (R-SET-2, R-SET-3, R-SET-6).
 - All transactions export as CSV, one row per line (R-SET-6).

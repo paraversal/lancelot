@@ -42,8 +42,8 @@ pub use export::transactions_csv;
 pub use iban::{BicError, Iban, IbanError, validate_bic, validate_iban};
 pub use integrity::{Issue, Report, Severity};
 pub use ledger::{
-    CashStatus, Ledger, MoneyLocation, OpeningCount, PersonEntry, PersonStatus, PersonSummary,
-    PersonTotals, ReconciliationStatus,
+    CashStatus, Ledger, MoneyLocation, OpenInvoice, OpeningCount, PersonEntry, PersonStatus,
+    PersonSummary, PersonTotals, ReconciliationStatus, SupplierSummary,
 };
 pub use model::{
     Account, AccountDraft, AccountId, AccountKind, AssetType, Assumption, AssumptionId, Attachment,
@@ -60,7 +60,7 @@ pub use payout::{PayoutRow, Payouts, RepaymentRow, payouts, payouts_csv};
 pub use plugin::{PluginChange, PluginRecord, PluginScope};
 pub use sales::{Profitability, SalesPoint, TierBreakEven, TierSales};
 pub use sheet::{Table, TableRow, read_table};
-pub use snapshot::{AccountView, EventSnapshot, PersonView, Totals, TxnView};
+pub use snapshot::{AccountView, EventSnapshot, PersonView, SupplierView, Totals, TxnView};
 pub use store::{
     BackupPolicy, ChangeLogEntry, Store, StoreError, StoreOptions, backup_time, event_uuid_of,
     list_backups, read_book,
@@ -74,7 +74,7 @@ pub use tickets::{
 };
 
 /// Schema version written to `PRAGMA user_version` of every event file.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// SQLite `application_id` of an event file: `LNCL`.
 pub const APPLICATION_ID: u32 = u32::from_be_bytes(*b"LNCL");

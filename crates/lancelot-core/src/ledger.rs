@@ -46,6 +46,37 @@ pub enum PersonStatus {
     Settled,
 }
 
+/// Per-supplier figures: what it invoiced and what it was paid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SupplierSummary {
+    /// Invoices and anything else the event came to owe the supplier.
+    pub invoiced: Cents,
+    /// Paid to the supplier, less anything it paid back.
+    pub paid: Cents,
+    /// `invoiced − paid`. Positive: the event owes the supplier.
+    pub net: Cents,
+    pub status: PersonStatus,
+}
+
+/// An invoice not paid in full. A supplier's payments pay its oldest invoices first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct OpenInvoice {
+    pub txn: TxnId,
+    pub supplier: AccountId,
+    #[ts(type = "string")]
+    pub date: Date,
+    /// When it is due, if the invoice says.
+    #[ts(type = "string | null")]
+    pub due: Option<Date>,
+    /// The invoice's total.
+    pub amount: Cents,
+    /// What is still unpaid of it.
+    pub open: Cents,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct AccountBalance {
@@ -54,7 +85,8 @@ pub struct AccountBalance {
 }
 
 /// The result, broken down by where the money sits. `total` always equals the result:
-/// `assets + held_by_people − owed_to_people − opening`.
+/// `assets + held_by_people − owed_to_people + credit_with_suppliers − owed_to_suppliers −
+/// opening`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +94,10 @@ pub struct MoneyLocation {
     pub assets: Vec<AccountBalance>,
     pub held_by_people: Cents,
     pub owed_to_people: Cents,
+    /// Unpaid invoices.
+    pub owed_to_suppliers: Cents,
+    /// Paid to suppliers beyond what they invoiced.
+    pub credit_with_suppliers: Cents,
     /// Opening counts brought in. They are not part of the event's result.
     pub opening: Cents,
     pub total: Cents,
@@ -174,6 +210,8 @@ pub struct Ledger {
     raw: BTreeMap<AccountId, Cents>,
     displayed: BTreeMap<AccountId, Cents>,
     persons: BTreeMap<AccountId, PersonSummary>,
+    suppliers: BTreeMap<AccountId, SupplierSummary>,
+    open_invoices: Vec<OpenInvoice>,
     income_total: Cents,
     expense_total: Cents,
     result: Cents,
@@ -220,12 +258,13 @@ impl Ledger {
         } = input;
         let raw = raw_balances(accounts, txns)?;
         let persons = person_summaries(accounts, txns)?;
+        let (suppliers, open_invoices) = supplier_summaries(accounts, txns)?;
         let displayed = displayed_balances(accounts, &raw)?;
         let total_of = |kind: AccountKind| total_of(kind, accounts, &displayed);
         let income_total = total_of(AccountKind::Income)?;
         let expense_total = total_of(AccountKind::Expense)?;
         Ok(Ledger {
-            money: money_location(accounts, &displayed, &persons)?,
+            money: money_location(accounts, &displayed, &persons, &suppliers)?,
             cash: cash_statuses(accounts, txns, closing_counts, &tickets)?,
             reconciliations: checkpoints(accounts, txns, reconciliations, &tickets)?,
             missing_receipts: txns
@@ -233,11 +272,16 @@ impl Ledger {
                 .filter(|t| t.kind.needs_receipt() && !with_attachments.contains(&t.id))
                 .map(|t| t.id)
                 .collect(),
-            person_entries: person_entries(&persons, txns)?,
+            person_entries: person_entries(
+                persons.keys().chain(suppliers.keys()).copied().collect(),
+                txns,
+            )?,
             person_totals: person_totals(&persons)?,
             raw,
             displayed,
             persons,
+            suppliers,
+            open_invoices,
             income_total,
             expense_total,
             result: income_total.checked_sub(expense_total)?,
@@ -258,7 +302,30 @@ impl Ledger {
         self.persons.get(&account)
     }
 
-    /// A person's transactions with their running balance, oldest first.
+    pub fn supplier(&self, account: AccountId) -> Option<&SupplierSummary> {
+        self.suppliers.get(&account)
+    }
+
+    pub fn suppliers(&self) -> impl Iterator<Item = (AccountId, &SupplierSummary)> {
+        self.suppliers.iter().map(|(id, s)| (*id, s))
+    }
+
+    /// Invoices not paid in full, the earliest due first; those without a due date last, by date.
+    pub fn open_invoices(&self) -> &[OpenInvoice] {
+        &self.open_invoices
+    }
+
+    /// What the event owes a person or a supplier: their net balance. Negative when they owe
+    /// the event.
+    pub fn owed(&self, account: AccountId) -> Cents {
+        self.persons
+            .get(&account)
+            .map(|p| p.net)
+            .or_else(|| self.suppliers.get(&account).map(|s| s.net))
+            .unwrap_or_default()
+    }
+
+    /// A person's or a supplier's transactions with their running balance, oldest first.
     pub fn person_entries(&self, person: AccountId) -> &[PersonEntry] {
         self.person_entries
             .get(&person)
@@ -307,7 +374,7 @@ impl Ledger {
         &self.missing_receipts
     }
 
-    /// People first, then receipts, then cash, then statements.
+    /// People first, then suppliers, then receipts, then cash, then statements.
     pub fn open_items(&self) -> Vec<OpenItem> {
         let people = self
             .persons
@@ -316,6 +383,19 @@ impl Ledger {
             .map(|(id, p)| OpenItem::PersonBalance {
                 person: *id,
                 net: p.net,
+            });
+        let invoices = self.open_invoices.iter().map(|i| OpenItem::UnpaidInvoice {
+            txn: i.txn,
+            supplier: i.supplier,
+            open: i.open,
+        });
+        let credits = self
+            .suppliers
+            .iter()
+            .filter(|(_, s)| s.net.is_negative())
+            .map(|(id, s)| OpenItem::SupplierCredit {
+                supplier: *id,
+                net: s.net,
             });
         let receipts = self
             .missing_receipts
@@ -342,6 +422,8 @@ impl Ledger {
                 difference: r.difference,
             });
         people
+            .chain(invoices)
+            .chain(credits)
             .chain(receipts)
             .chain(cash)
             .chain(statements)
@@ -419,20 +501,79 @@ fn person_summaries(
     Ok(persons)
 }
 
-/// Running balances, in date order (then by id).
+/// What suppliers invoiced and were paid, and their invoices not paid in full. Payments pay
+/// the oldest invoices first, so an invoice is open until everything before it is paid.
+fn supplier_summaries(
+    accounts: &BTreeMap<AccountId, Account>,
+    txns: &BTreeMap<TxnId, Txn>,
+) -> Result<(BTreeMap<AccountId, SupplierSummary>, Vec<OpenInvoice>), MoneyError> {
+    let mut ordered: Vec<&Txn> = txns.values().collect();
+    ordered.sort_by_key(|t| (t.date, t.id));
+    let mut owed: BTreeMap<AccountId, Vec<OpenInvoice>> = accounts
+        .values()
+        .filter(|a| a.kind == AccountKind::Supplier)
+        .map(|a| (a.id, Vec::new()))
+        .collect();
+    let mut summaries: BTreeMap<AccountId, SupplierSummary> = owed
+        .keys()
+        .map(|id| (*id, SupplierSummary::default()))
+        .collect();
+    for txn in ordered {
+        for line in &txn.lines {
+            let (Some(invoices), Some(s)) = (
+                owed.get_mut(&line.account),
+                summaries.get_mut(&line.account),
+            ) else {
+                continue;
+            };
+            if line.amount.is_negative() {
+                s.invoiced = s.invoiced.checked_sub(line.amount)?;
+                invoices.push(OpenInvoice {
+                    txn: txn.id,
+                    supplier: line.account,
+                    date: txn.date,
+                    due: txn.due,
+                    amount: -line.amount,
+                    open: -line.amount,
+                });
+            } else {
+                s.paid = s.paid.checked_add(line.amount)?;
+            }
+        }
+    }
+
+    let mut open = Vec::new();
+    for (id, s) in &mut summaries {
+        s.net = s.invoiced.checked_sub(s.paid)?;
+        s.status = match s.net.signum() {
+            1 => PersonStatus::Owed,
+            -1 => PersonStatus::Owes,
+            _ => PersonStatus::Settled,
+        };
+        let mut paid = s.paid;
+        for mut invoice in owed.remove(id).unwrap_or_default() {
+            let covered = paid.min(invoice.amount);
+            paid = paid.checked_sub(covered)?;
+            invoice.open = invoice.amount.checked_sub(covered)?;
+            if invoice.open.is_positive() {
+                open.push(invoice);
+            }
+        }
+    }
+    open.sort_by_key(|i| (i.due.is_none(), i.due, i.date, i.txn));
+    Ok((summaries, open))
+}
+
+/// Running balances of persons and suppliers, in date order (then by id).
 fn person_entries(
-    persons: &BTreeMap<AccountId, PersonSummary>,
+    persons: BTreeSet<AccountId>,
     txns: &BTreeMap<TxnId, Txn>,
 ) -> Result<BTreeMap<AccountId, Vec<PersonEntry>>, MoneyError> {
     let mut ordered: Vec<&Txn> = txns.values().collect();
     ordered.sort_by_key(|t| (t.date, t.id));
     let mut person_entries: BTreeMap<AccountId, Vec<PersonEntry>> = BTreeMap::new();
     for txn in ordered {
-        for line in txn
-            .lines
-            .iter()
-            .filter(|l| persons.contains_key(&l.account))
-        {
+        for line in txn.lines.iter().filter(|l| persons.contains(&l.account)) {
             let entries = person_entries.entry(line.account).or_default();
             let before = entries.last().map(|e| e.balance).unwrap_or_default();
             let effect = -line.amount;
@@ -485,6 +626,7 @@ fn money_location(
     accounts: &BTreeMap<AccountId, Account>,
     displayed: &BTreeMap<AccountId, Cents>,
     persons: &BTreeMap<AccountId, PersonSummary>,
+    suppliers: &BTreeMap<AccountId, SupplierSummary>,
 ) -> Result<MoneyLocation, MoneyError> {
     let assets: Vec<AccountBalance> = displayed
         .iter()
@@ -503,17 +645,30 @@ fn money_location(
             owed_to_people = owed_to_people.checked_add(p.net)?;
         }
     }
+    let mut owed_to_suppliers = Cents::ZERO;
+    let mut credit_with_suppliers = Cents::ZERO;
+    for s in suppliers.values() {
+        if s.net.is_negative() {
+            credit_with_suppliers = credit_with_suppliers.checked_sub(s.net)?;
+        } else {
+            owed_to_suppliers = owed_to_suppliers.checked_add(s.net)?;
+        }
+    }
     let opening = total_of(AccountKind::Opening, accounts, displayed)?;
     let total = assets
         .iter()
         .try_fold(Cents::ZERO, |acc, a| acc.checked_add(a.balance))?
         .checked_add(held_by_people)?
         .checked_sub(owed_to_people)?
+        .checked_add(credit_with_suppliers)?
+        .checked_sub(owed_to_suppliers)?
         .checked_sub(opening)?;
     Ok(MoneyLocation {
         assets,
         held_by_people,
         owed_to_people,
+        owed_to_suppliers,
+        credit_with_suppliers,
         opening,
         total,
     })

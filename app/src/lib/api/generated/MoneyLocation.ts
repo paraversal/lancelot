@@ -4,9 +4,18 @@ import type { Cents } from "./Cents";
 
 /**
  * The result, broken down by where the money sits. `total` always equals the result:
- * `assets + held_by_people − owed_to_people − opening`.
+ * `assets + held_by_people − owed_to_people + credit_with_suppliers − owed_to_suppliers −
+ * opening`.
  */
 export type MoneyLocation = { assets: Array<AccountBalance>, heldByPeople: Cents, owedToPeople: Cents, 
+/**
+ * Unpaid invoices.
+ */
+owedToSuppliers: Cents, 
+/**
+ * Paid to suppliers beyond what they invoiced.
+ */
+creditWithSuppliers: Cents, 
 /**
  * Opening counts brought in. They are not part of the event's result.
  */

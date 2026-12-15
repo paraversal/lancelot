@@ -3,6 +3,7 @@ import type { EventSnapshot } from './api/generated/EventSnapshot';
 import type { NumberFormat } from './api/generated/NumberFormat';
 import type { OpenItem } from './api/generated/OpenItem';
 import { differenceText, formatDate } from './format';
+import { dueText } from './invoices';
 
 export interface ItemText {
 	text: string;
@@ -36,6 +37,15 @@ export function describe(item: OpenItem, snapshot: EventSnapshot, format: Number
 				amount: null
 			};
 		}
+		case 'unpaidInvoice': {
+			const txn = snapshot.txns.find((t) => t.id === item.txn);
+			const what = txn?.description || 'invoice';
+			const due = dueText(txn?.due ?? null, format);
+			const when = due?.overdue ? `, ${due.text}` : '';
+			return { text: `Unpaid: ${what}, ${name(item.supplier)}${when}`, amount: item.open };
+		}
+		case 'supplierCredit':
+			return { text: `${name(item.supplier)} owes`, amount: Math.abs(item.net) };
 		case 'ticketConflicts':
 			return {
 				text: `${item.count} ticket ${item.count === 1 ? 'conflict' : 'conflicts'}`,

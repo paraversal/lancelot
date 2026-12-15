@@ -98,6 +98,9 @@ pub enum AccountKind {
     Asset,
     /// Someone who advanced or holds event money. Positive displayed balance: the event owes them.
     Person,
+    /// A business the event buys from on invoice. An expense it pays is an invoice not paid yet;
+    /// positive displayed balance: the event owes it.
+    Supplier,
     Income,
     Expense,
     /// The counterpart of opening counts.
@@ -109,7 +112,10 @@ impl AccountKind {
     pub fn display_sign(self) -> i64 {
         match self {
             AccountKind::Asset | AccountKind::Expense => 1,
-            AccountKind::Person | AccountKind::Income | AccountKind::Opening => -1,
+            AccountKind::Person
+            | AccountKind::Supplier
+            | AccountKind::Income
+            | AccountKind::Opening => -1,
         }
     }
 }
@@ -181,7 +187,7 @@ pub struct Account {
     pub cost_centre: Option<CostCentreId>,
 }
 
-/// Bank and contact details of a person. The person's name is the name of their account.
+/// Bank and contact details of a person or a supplier. The name is the name of their account.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS, Deserialize)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -260,6 +266,10 @@ pub struct Txn {
     /// Typed in, or generated from tickets. Generated transactions are read-only (R-TKT-6).
     #[serde(default)]
     pub origin: Origin,
+    /// When an invoice is due: only on an expense paid by a supplier.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub due: Option<Date>,
 }
 
 /// Where a transaction comes from.
@@ -347,6 +357,14 @@ pub enum OpenItem {
     },
     /// Tickets removed from the sheet that have no resolution yet (R-TKT-16), per order and tier.
     TicketConflicts { count: u32 },
+    /// What the event still owes a supplier for one of its invoices: `open` of it is unpaid.
+    UnpaidInvoice {
+        txn: TxnId,
+        supplier: AccountId,
+        open: Cents,
+    },
+    /// A supplier was paid more than it invoiced: it owes the event `-net`.
+    SupplierCredit { supplier: AccountId, net: Cents },
 }
 
 /// An open item explicitly accepted when closing the event (R-SET-7).

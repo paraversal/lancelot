@@ -11,4 +11,8 @@ export type Txn = { id: TxnId, kind: TxnKind, date: string, description: string,
 /**
  * Typed in, or generated from tickets. Generated transactions are read-only (R-TKT-6).
  */
-origin: Origin, };
+origin: Origin, 
+/**
+ * When an invoice is due: only on an expense paid by a supplier.
+ */
+due: string | null, };

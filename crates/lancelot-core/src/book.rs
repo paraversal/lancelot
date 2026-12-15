@@ -9,7 +9,9 @@ use time::{Date, OffsetDateTime};
 use ts_rs::TS;
 
 use crate::budget::{Budget, TicketPlanning};
-use crate::entry::{Entry, SettleDirection, TxnDraft, build_lines, txn_amount, txn_follows_rules};
+use crate::entry::{
+    Entry, SettleDirection, TxnDraft, build_lines, paid_by_supplier, txn_amount, txn_follows_rules,
+};
 use crate::error::DomainError;
 use crate::iban::validate_bic;
 use crate::ledger::{Ledger, LedgerInput, TicketIncome};
@@ -276,16 +278,18 @@ impl Book {
 
         let mut persons = BTreeMap::new();
         for (id, p) in parts.persons {
-            if accounts.get(&id).map(|a| a.kind) != Some(AccountKind::Person) {
-                return Err(bad("person details for an account that is not a person"));
+            if !accounts.get(&id).is_some_and(|a| has_details(a.kind)) {
+                return Err(bad(
+                    "person details for an account that is not a person or a supplier",
+                ));
             }
             persons.insert(id, p);
         }
         if accounts
             .values()
-            .any(|a| a.kind == AccountKind::Person && !persons.contains_key(&a.id))
+            .any(|a| has_details(a.kind) && !persons.contains_key(&a.id))
         {
-            return Err(bad("person account without person details"));
+            return Err(bad("person or supplier account without details"));
         }
 
         let assumptions = assumptions::check_assumptions(parts.assumptions, &parts.next)?;
@@ -486,6 +490,7 @@ impl Book {
         self.persons.get(&id)
     }
 
+    /// Persons and suppliers with their details. Their accounts' kinds tell them apart.
     pub fn persons(&self) -> impl Iterator<Item = (&Account, &Person)> {
         self.persons
             .iter()
@@ -676,11 +681,26 @@ impl Book {
     }
 
     pub fn add_person(&mut self, name: &str, person: Person) -> Result<AccountId, DomainError> {
+        self.add_with_details(AccountKind::Person, name, person)
+    }
+
+    /// Adds a supplier: a business that sends invoices the event pays later. Its details are
+    /// those of a person, and [`Book::update_person`] changes them.
+    pub fn add_supplier(&mut self, name: &str, details: Person) -> Result<AccountId, DomainError> {
+        self.add_with_details(AccountKind::Supplier, name, details)
+    }
+
+    fn add_with_details(
+        &mut self,
+        kind: AccountKind,
+        name: &str,
+        details: Person,
+    ) -> Result<AccountId, DomainError> {
         self.change(|book| {
-            let name = book.unique_name(AccountKind::Person, name, None)?;
-            let person = clean_person(person)?;
-            let id = book.insert_account(AccountKind::Person, &name, None);
-            book.persons.insert(id, person);
+            let name = book.unique_name(kind, name, None)?;
+            let details = clean_person(details)?;
+            let id = book.insert_account(kind, &name, None);
+            book.persons.insert(id, details);
             Ok(id)
         })
     }
@@ -695,7 +715,11 @@ impl Book {
             if !book.persons.contains_key(&id) {
                 return Err(DomainError::UnknownPerson);
             }
-            let name = book.unique_name(AccountKind::Person, name, Some(id))?;
+            let kind = book
+                .accounts
+                .get(&id)
+                .map_or(AccountKind::Person, |a| a.kind);
+            let name = book.unique_name(kind, name, Some(id))?;
             let person = clean_person(person)?;
             if let Some(account) = book.accounts.get_mut(&id) {
                 account.name = name;
@@ -736,6 +760,9 @@ impl Book {
                     description: draft.description.trim().to_owned(),
                     counterparty: clean(draft.counterparty.clone()),
                     notes: clean(draft.notes.clone()),
+                    due: draft
+                        .due
+                        .filter(|_| paid_by_supplier(&draft.entry, &book.accounts)),
                     lines,
                     origin: Origin::Manual,
                 },
@@ -748,11 +775,7 @@ impl Book {
             person, direction, ..
         } = &draft.entry
         {
-            let net_after = self
-                .ledger
-                .person(*person)
-                .map(|p| p.net)
-                .unwrap_or_default();
+            let net_after = self.ledger.owed(*person);
             let overshoots = match direction {
                 SettleDirection::Reimburse => net_after.is_negative(),
                 SettleDirection::Repay => net_after.is_positive(),
@@ -907,6 +930,7 @@ impl Book {
                     notes,
                     lines,
                     origin: Origin::Manual,
+                    due: None,
                 },
             );
             Ok(id)
@@ -1174,6 +1198,7 @@ impl Book {
                         direction: SettleDirection::Reimburse,
                     },
                     total: None,
+                    due: None,
                 };
                 b.save_txn(&draft, None)?;
                 n += 1;
@@ -1375,6 +1400,11 @@ impl Book {
             _ => Ok(name.to_owned()),
         }
     }
+}
+
+/// Persons and suppliers have bank and contact details.
+fn has_details(kind: AccountKind) -> bool {
+    matches!(kind, AccountKind::Person | AccountKind::Supplier)
 }
 
 fn a_category(kind: AccountKind) -> bool {

@@ -17,6 +17,7 @@
 	import MovingAmount from '#lib/motion/MovingAmount.svelte';
 	import Check from '#lib/motion/Check.svelte';
 	import Lock from '#lib/motion/Lock.svelte';
+	import { unpaid } from '#lib/invoices.ts';
 	import { describe } from '#lib/openItems.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { totalQuota } from '#lib/tickets.ts';
@@ -113,17 +114,24 @@
 		reconciling = which === 'statement' ? account : null;
 	}
 
+	// Unpaid invoices, and the supplier to pay first: the one with the earliest due invoice.
+	const bills = $derived(unpaid(snapshot));
+	const payFirst = $derived(snapshot.openInvoices[0]?.supplier ?? null);
+	const bySupplier = $derived(new Set(snapshot.openInvoices.map((i) => i.supplier)).size);
+
 	function item(i: OpenItem) {
 		const go =
 			i.type === 'personBalance'
 				? () => goto(`/event/people?person=${i.person}`)
-				: i.type === 'missingReceipt'
-					? () => goto(`/event/ledger?txn=${i.txn}`)
-					: i.type === 'ticketConflicts'
-						? () => goto('/event/tickets')
-						: i.type === 'reconciliationMismatch'
-							? () => panel('statement', i.account)
-							: () => panel('count', i.account);
+				: i.type === 'unpaidInvoice' || i.type === 'supplierCredit'
+					? () => goto(`/event/people?person=${i.supplier}`)
+					: i.type === 'missingReceipt'
+						? () => goto(`/event/ledger?txn=${i.txn}`)
+						: i.type === 'ticketConflicts'
+							? () => goto('/event/tickets')
+							: i.type === 'reconciliationMismatch'
+								? () => panel('statement', i.account)
+								: () => panel('count', i.account);
 		return { ...describe(i, snapshot, format), go, key: JSON.stringify(i) };
 	}
 	const open = $derived(snapshot.openItems.map(item));
@@ -198,6 +206,25 @@
 			</div>
 		</header>
 		{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+
+		{#if bills.count && !closed}
+			<div class="notice" class:overdue={bills.overdue > 0} role="status">
+				<Icon name="warn" size={16} />
+				<span class="notice-text">
+					<strong
+						>{count(bills.count, 'unpaid invoice', 'unpaid invoices')} · {formatAmount(
+							bills.total,
+							format
+						)}</strong
+					>
+					{#if bills.overdue}<span class="overdue-text">{bills.overdue} overdue</span>{/if}
+				</span>
+				<span class="grow"></span>
+				<Button size="sm" onclick={() => goto(`/event/people?person=${payFirst}&pay`)}
+					>{bySupplier > 1 ? 'Pay first due' : 'Pay'}</Button
+				>
+			</div>
+		{/if}
 
 		<div class="hero" in:riseIn|global={{ level: level('D1'), i: 0 }}>
 			<div class="figure">
@@ -335,6 +362,22 @@
 							<span class="name">Owed to people</span>
 							<span class="amount"
 								><MovingAmount value={-where.owedToPeople} {format} level={a5} /></span
+							>
+						</li>
+					{/if}
+					{#if where.creditWithSuppliers}
+						<li>
+							<span class="name">Credit with suppliers</span>
+							<span class="amount"
+								><MovingAmount value={where.creditWithSuppliers} {format} level={a5} /></span
+							>
+						</li>
+					{/if}
+					{#if where.owedToSuppliers}
+						<li>
+							<span class="name">Unpaid invoices</span>
+							<span class="amount"
+								><MovingAmount value={-where.owedToSuppliers} {format} level={a5} /></span
 							>
 						</li>
 					{/if}
@@ -490,6 +533,38 @@
 		margin-top: 2px;
 		font-size: var(--type-xs);
 		color: var(--color-ink-muted);
+	}
+
+	/* Unpaid invoices: a quiet line above the figures, in the attention colour once one is overdue. */
+	.notice {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: var(--spacing-2);
+		padding: 10px 14px;
+		border-radius: var(--radius-sm);
+		background: var(--color-paper-sunk);
+		font-size: 13px;
+	}
+
+	.notice :global(svg) {
+		flex: none;
+		color: var(--color-ink-muted);
+	}
+
+	.notice.overdue :global(svg),
+	.overdue-text {
+		color: var(--color-attention);
+	}
+
+	.notice-text {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px var(--spacing-2);
+	}
+
+	.overdue-text {
+		font-weight: 600;
 	}
 
 	h1 {
