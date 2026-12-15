@@ -7,3 +7,7 @@ ignore/
 /target
 
 
+
+# Local drafts and notes
+/docs/icons/
+/handoff/
