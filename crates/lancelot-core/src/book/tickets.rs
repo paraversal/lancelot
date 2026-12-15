@@ -860,6 +860,7 @@ impl Book {
                     notes,
                     lines,
                     origin,
+                    due: None,
                 },
             );
         }

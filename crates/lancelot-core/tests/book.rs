@@ -704,6 +704,7 @@ fn marking_payouts_paid_settles_only_those_with_an_iban() {
                 }],
             },
             total: None,
+            due: None,
         };
         book.save_txn(&draft, None).unwrap();
     }
@@ -837,6 +838,7 @@ fn another_method_applies_instead_of_the_bank_details_and_can_be_marked_paid() {
                 }],
             },
             total: None,
+            due: None,
         };
         book.save_txn(&draft, None).unwrap();
     }

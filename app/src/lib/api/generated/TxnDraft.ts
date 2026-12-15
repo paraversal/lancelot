@@ -10,4 +10,9 @@ export type TxnDraft = { date: string, description: string, counterparty: string
  * The total on the receipt, when the form has one. The entry's amount (the sum of its
  * split lines) must equal it, so a split that does not add up cannot be saved.
  */
-total: Cents | null, };
+total: Cents | null, 
+/**
+ * When the invoice is due. Kept only for an expense paid by a supplier: an invoice not paid
+ * yet.
+ */
+due: string | null, };

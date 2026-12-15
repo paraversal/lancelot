@@ -7,4 +7,4 @@ import type { TxnId } from "./TxnId";
 /**
  * Something that keeps the event from being closed (R-SET-5).
  */
-export type OpenItem = { "type": "personBalance", person: AccountId, net: Cents, } | { "type": "missingReceipt", txn: TxnId, } | { "type": "closingCountMissing", account: AccountId, } | { "type": "cashDifference", account: AccountId, difference: Cents, } | { "type": "reconciliationMismatch", checkpoint: ReconciliationId, account: AccountId, difference: Cents, } | { "type": "ticketConflicts", count: number, };
+export type OpenItem = { "type": "personBalance", person: AccountId, net: Cents, } | { "type": "missingReceipt", txn: TxnId, } | { "type": "closingCountMissing", account: AccountId, } | { "type": "cashDifference", account: AccountId, difference: Cents, } | { "type": "reconciliationMismatch", checkpoint: ReconciliationId, account: AccountId, difference: Cents, } | { "type": "ticketConflicts", count: number, } | { "type": "unpaidInvoice", txn: TxnId, supplier: AccountId, open: Cents, } | { "type": "supplierCredit", supplier: AccountId, net: Cents, };

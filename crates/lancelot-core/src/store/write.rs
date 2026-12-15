@@ -573,8 +573,8 @@ pub(crate) fn persist<'a>(
                 Change::Create(t) => {
                     let (origin, origin_id) = origin_text(t.origin);
                     conn.execute(
-                        "INSERT INTO txn (id, kind, date, description, counterparty, notes, origin, origin_id)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                        "INSERT INTO txn (id, kind, date, description, counterparty, notes, origin, origin_id, due_on)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         params![
                             id,
                             enum_text(&t.kind)?,
@@ -583,16 +583,26 @@ pub(crate) fn persist<'a>(
                             t.counterparty,
                             t.notes,
                             origin,
-                            origin_id
+                            origin_id,
+                            t.due.map(date_text)
                         ],
                     )?;
                     write_lines(conn, t)?;
                 }
                 Change::Update(_, t) => {
                     conn.execute(
-                        "UPDATE txn SET kind = ?2, date = ?3, description = ?4, counterparty = ?5, notes = ?6
+                        "UPDATE txn SET kind = ?2, date = ?3, description = ?4, counterparty = ?5, notes = ?6,
+                                        due_on = ?7
                          WHERE id = ?1",
-                        params![id, enum_text(&t.kind)?, date_text(t.date), t.description, t.counterparty, t.notes],
+                        params![
+                            id,
+                            enum_text(&t.kind)?,
+                            date_text(t.date),
+                            t.description,
+                            t.counterparty,
+                            t.notes,
+                            t.due.map(date_text)
+                        ],
                     )?;
                     conn.execute("DELETE FROM line WHERE txn_id = ?1", [id])?;
                     write_lines(conn, t)?;

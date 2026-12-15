@@ -166,6 +166,7 @@ pub fn run() {
             commands::reconciliation_update,
             commands::reconciliation_delete,
             commands::person_add,
+            commands::supplier_add,
             commands::person_update,
             commands::iban_check,
             commands::budget_line_add,

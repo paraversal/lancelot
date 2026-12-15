@@ -2,7 +2,7 @@
 import type { Iban } from "./Iban";
 
 /**
- * Bank and contact details of a person. The person's name is the name of their account.
+ * Bank and contact details of a person or a supplier. The name is the name of their account.
  */
 export type Person = { holder: string | null, iban: Iban | null, bic: string | null, 
 /**

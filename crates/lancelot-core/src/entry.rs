@@ -31,13 +31,19 @@ pub struct TxnDraft {
     /// split lines) must equal it, so a split that does not add up cannot be saved.
     #[serde(default)]
     pub total: Option<Cents>,
+    /// When the invoice is due. Kept only for an expense paid by a supplier: an invoice not paid
+    /// yet.
+    #[serde(default)]
+    #[ts(type = "string | null")]
+    pub due: Option<Date>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, Deserialize)]
 #[ts(export)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum Entry {
-    /// Paid by an asset account or a person, for one or more expense categories.
+    /// Paid by an asset account or a person, for one or more expense categories. Paid by a
+    /// supplier, it is an invoice the event has not paid yet.
     Expense {
         payer: AccountId,
         lines: Vec<SplitLine>,
@@ -47,15 +53,16 @@ pub enum Entry {
         destination: AccountId,
         lines: Vec<SplitLine>,
     },
-    /// Money from any account to any other: assets, people and categories (not the opening
-    /// account). From A to B: A is owed the amount and B owes it.
+    /// Money from any account to any other: assets, people, suppliers and categories (not the
+    /// opening account). From A to B: A is owed the amount and B owes it.
     Transfer {
         from: AccountId,
         to: AccountId,
         amount: Cents,
     },
-    /// Settles a person's net balance, wholly or partly (R-TX-4). The direction is explicit;
-    /// the UI pre-fills it from the person's balance.
+    /// Settles a person's or a supplier's net balance, wholly or partly (R-TX-4). Reimbursing a
+    /// supplier pays its invoices. The direction is explicit; the UI pre-fills it from the
+    /// balance.
     Settle {
         person: AccountId,
         account: AccountId,
@@ -84,7 +91,7 @@ pub struct SplitLine {
 #[ts(export)]
 #[serde(rename_all = "lowercase")]
 pub enum SettleDirection {
-    /// The event pays the person: asset → person.
+    /// The event pays the person or the supplier: asset → person.
     Reimburse,
     /// The person pays the event: person → asset.
     Repay,
@@ -159,7 +166,9 @@ fn shown_as(txn: &Txn, accounts: &BTreeMap<AccountId, Account>) -> Option<Entry>
             amount: to.amount,
         },
         (TxnKind::Settle, [out, into]) => {
-            let (person, account, direction) = if kind(into) == Some(AccountKind::Person) {
+            let owed =
+                |l: &Line| matches!(kind(l), Some(AccountKind::Person | AccountKind::Supplier));
+            let (person, account, direction) = if owed(into) {
                 (into, out, SettleDirection::Reimburse)
             } else {
                 (out, into, SettleDirection::Repay)
@@ -191,7 +200,7 @@ pub fn build_lines(
     entry: &Entry,
     accounts: &BTreeMap<AccountId, Account>,
 ) -> Result<Vec<Line>, DomainError> {
-    use AccountKind::{Asset, Expense, Income, Person};
+    use AccountKind::{Asset, Expense, Income, Person, Supplier};
 
     let check = |id: AccountId, field: &str, allowed: &[AccountKind]| {
         let account = accounts
@@ -210,7 +219,7 @@ pub fn build_lines(
 
     let lines = match entry {
         Entry::Expense { payer, lines } => {
-            check(*payer, "payer", &[Asset, Person])?;
+            check(*payer, "payer", &[Asset, Person, Supplier])?;
             let total = check_splits(lines, |id, field| check(id, field, &[Expense]))?;
             let mut out = vec![line(*payer, -total)];
             out.extend(lines.iter().map(|l| split(l, l.amount)));
@@ -224,8 +233,9 @@ pub fn build_lines(
             out
         }
         Entry::Transfer { from, to, amount } => {
-            check(*from, "from", &[Asset, Person, Income, Expense])?;
-            check(*to, "to", &[Asset, Person, Income, Expense])?;
+            let any = [Asset, Person, Supplier, Income, Expense];
+            check(*from, "from", &any)?;
+            check(*to, "to", &any)?;
             positive(*amount, "amount")?;
             if from == to {
                 return Err(DomainError::SameAccount);
@@ -238,7 +248,7 @@ pub fn build_lines(
             amount,
             direction,
         } => {
-            check(*person, "person", &[Person])?;
+            check(*person, "person", &[Person, Supplier])?;
             check(*account, "account", &[Asset])?;
             positive(*amount, "amount")?;
             match direction {
@@ -265,10 +275,28 @@ pub fn build_lines(
 
 /// Checks a stored transaction. The kind is only a label: what matters is that its lines balance,
 /// refer to known accounts and keep the opening account to opening counts (R-COR-2). A refund comes
-/// only from a cancellation (R-TKT-15).
+/// only from a cancellation (R-TKT-15), and only an invoice has a due date.
 pub fn txn_follows_rules(txn: &Txn, accounts: &BTreeMap<AccountId, Account>) -> bool {
     lines_follow_rules(txn.kind, &txn.lines, accounts)
         && (txn.kind == TxnKind::Refund) == matches!(txn.origin, Origin::TicketRefund { .. })
+        && (txn.due.is_none() || is_invoice(txn, accounts))
+}
+
+/// An expense a supplier paid: an invoice the event owes it.
+pub fn is_invoice(txn: &Txn, accounts: &BTreeMap<AccountId, Account>) -> bool {
+    txn.kind == TxnKind::Expense
+        && txn
+            .lines
+            .first()
+            .and_then(|l| accounts.get(&l.account))
+            .map(|a| a.kind)
+            == Some(AccountKind::Supplier)
+}
+
+/// Whether an entry is an expense a supplier paid: an invoice not paid yet.
+pub fn paid_by_supplier(entry: &Entry, accounts: &BTreeMap<AccountId, Account>) -> bool {
+    matches!(entry, Entry::Expense { payer, .. }
+        if accounts.get(payer).map(|a| a.kind) == Some(AccountKind::Supplier))
 }
 
 /// The part of [`txn_follows_rules`] that depends on the lines. Used when loading an event file and
@@ -625,6 +653,7 @@ mod tests {
             notes: None,
             lines: lines.clone(),
             origin,
+            due: None,
         };
         let refund = Origin::TicketRefund {
             cancellation: crate::model::CancellationId(1),

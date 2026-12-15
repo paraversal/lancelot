@@ -323,6 +323,8 @@
     "settled": 39500,
     "net": 14240
   },
+  "suppliers": [],
+  "openInvoices": [],
   "txns": [
     {
       "id": 1,
@@ -348,6 +350,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 622750,
       "attachments": [],
       "entry": {
@@ -390,6 +393,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 30000,
       "attachments": [],
       "entry": {
@@ -432,6 +436,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 81250,
       "attachments": [],
       "entry": {
@@ -474,6 +479,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 5000,
       "attachments": [],
       "entry": {
@@ -522,6 +528,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 45200,
       "attachments": [
         {
@@ -580,6 +587,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 180000,
       "attachments": [
         {
@@ -632,6 +640,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 50000,
       "attachments": [
         {
@@ -684,6 +693,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 109850,
       "attachments": [
         {
@@ -736,6 +746,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 22500,
       "attachments": [
         {
@@ -794,6 +805,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 39125,
       "attachments": [
         {
@@ -852,6 +864,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 22635,
       "attachments": [
         {
@@ -904,6 +917,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 31240,
       "attachments": [
         {
@@ -956,6 +970,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 11000,
       "attachments": [
         {
@@ -1008,6 +1023,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 12000,
       "attachments": [
         {
@@ -1060,6 +1076,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 9500,
       "attachments": [
         {
@@ -1112,6 +1129,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 3200,
       "attachments": [],
       "entry": {
@@ -1154,6 +1172,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 20000,
       "attachments": [],
       "entry": {
@@ -1190,6 +1209,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 30000,
       "attachments": [],
       "entry": {
@@ -1227,6 +1247,7 @@
       "origin": {
         "type": "manual"
       },
+      "due": null,
       "amount": 9500,
       "attachments": [],
       "entry": {
@@ -1259,6 +1280,8 @@
     ],
     "heldByPeople": 18000,
     "owedToPeople": 32240,
+    "owedToSuppliers": 0,
+    "creditWithSuppliers": 0,
     "opening": 0,
     "total": 202750
   },

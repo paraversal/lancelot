@@ -25,4 +25,8 @@ who: AccountId | null, flow: Flow, needsReceipt: boolean, id: TxnId, kind: TxnKi
 /**
  * Typed in, or generated from tickets. Generated transactions are read-only (R-TKT-6).
  */
-origin: Origin, };
+origin: Origin, 
+/**
+ * When an invoice is due: only on an expense paid by a supplier.
+ */
+due: string | null, };

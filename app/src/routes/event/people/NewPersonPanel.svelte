@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A person before anything is written. The name has the focus and the panel writes nothing
+	// A person or a supplier before anything is written. The name has the focus and the panel writes nothing
 	// until it is saved: Esc or Done adds the person, an empty form closes, and a form with
 	// something in it that cannot be saved asks before it is discarded.
 	import { api, ApiError } from '#lib/api/index.ts';
@@ -15,9 +15,12 @@
 	import { session } from '#lib/state/session.svelte.ts';
 
 	let {
+		supplier = false,
 		onclose,
 		oncreated
 	}: {
+		/** A supplier: a business whose invoices the event pays later. */
+		supplier?: boolean;
 		onclose: () => void;
 		oncreated: (id: AccountId) => void;
 	} = $props();
@@ -93,7 +96,9 @@
 				notes: clean(notes)
 			};
 			error = null;
-			const added = await session.change(() => api.addPerson(name.trim(), details));
+			const added = await session.change(() =>
+				supplier ? api.addSupplier(name.trim(), details) : api.addPerson(name.trim(), details)
+			);
 			oncreated(added.id);
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
@@ -114,7 +119,7 @@
 	}
 </script>
 
-<Panel title="New person" {onclose} onescape={escape} {dirty}>
+<Panel title={supplier ? 'New supplier' : 'New person'} {onclose} onescape={escape} {dirty}>
 	<div class="form-field">
 		<TextField
 			label=""
@@ -130,9 +135,9 @@
 		{#if error?.field === 'name'}<span class="form-error">{error.message}</span>{/if}
 	</div>
 	<div class="labelled">
-		<span class="form-label">Reimburse by</span>
+		<span class="form-label">{supplier ? 'Pay by' : 'Reimburse by'}</span>
 		<Segmented
-			label="Reimburse by"
+			label={supplier ? 'Pay by' : 'Reimburse by'}
 			value={method}
 			onchange={chooseMethod}
 			options={[

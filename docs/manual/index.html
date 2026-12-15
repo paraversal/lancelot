@@ -454,6 +454,15 @@ pnpm tauri build --bundles app</code></pre></li>
   <li>Click <strong>Save</strong> (<kbd>⌘↵</kbd>), or <strong>Save &amp; next</strong> (<kbd>⇧⌘↵</kbd>) to go straight on. The next form keeps the date and payer, which helps with a stack of receipts.</li>
 </ol>
 
+<h3>Enter an invoice you'll pay later</h3>
+<p>When a supplier sends an invoice that isn't paid yet, such as the caterer's, enter it as an expense now so the result is right:</p>
+<ol class="steps">
+  <li>In the expense form, switch <strong>Payment</strong> to <strong>Not paid yet</strong>.</li>
+  <li>Choose the <strong>Supplier</strong>, or type a new name and pick the offer to add it.</li>
+  <li>Fill in the amount, category and description as usual, and the <strong>Due</strong> date if the invoice has one.</li>
+</ol>
+<p>The Overview then shows how many invoices are unpaid and how many are overdue. To pay, click <strong>Pay</strong> there, or open the supplier on the <strong>People</strong> page and click <strong>Pay</strong>. It opens a settle that pays the supplier's oldest invoices first, and you can pay part of the amount.</p>
+
 <h3>Split one receipt</h3>
 <p>When a receipt covers several categories, click <strong>+ Line</strong>. Give each line its category and amount, until the counter above reads <strong>0,00 € left</strong>. The lines have to add up exactly before you can save.</p>
 <figure>
@@ -702,6 +711,7 @@ pnpm tauri build --bundles app</code></pre></li>
 <p>The <strong>Open</strong> list on the Overview shows what's unfinished. Each item leads to its fix:</p>
 <ul>
   <li>A person who is owed money, or holds it.</li>
+  <li>An invoice that isn't paid yet, or a supplier you paid too much.</li>
   <li>An expense with no receipt.</li>
   <li>A cash account with no closing count, or with a difference.</li>
   <li>A statement that doesn't match.</li>

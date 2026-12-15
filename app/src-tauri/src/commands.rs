@@ -345,6 +345,17 @@ pub async fn person_add(
 }
 
 #[tauri::command]
+pub async fn supplier_add(
+    state: State<'_, AppState>,
+    name: String,
+    details: Option<Person>,
+) -> Result<Added> {
+    with(&state, |s| {
+        s.add(|b| b.add_supplier(&name, details.unwrap_or_default()))
+    })
+}
+
+#[tauri::command]
 pub async fn person_update(
     state: State<'_, AppState>,
     id: AccountId,

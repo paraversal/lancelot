@@ -10,11 +10,12 @@ use crate::book::Book;
 use crate::budget::Budget;
 use crate::entry::{Entry, entry_of, flow_of, txn_amount};
 use crate::ledger::{
-    CashStatus, MoneyLocation, PersonEntry, PersonSummary, PersonTotals, ReconciliationStatus,
+    CashStatus, MoneyLocation, OpenInvoice, PersonEntry, PersonSummary, PersonTotals,
+    ReconciliationStatus, SupplierSummary,
 };
 use crate::model::{
-    Account, AccountId, Assumption, Attachment, BudgetLine, ClosingCount, CostCentre, Event, Flow,
-    OpenItem, Person, Txn,
+    Account, AccountId, AccountKind, Assumption, Attachment, BudgetLine, ClosingCount, CostCentre,
+    Event, Flow, OpenItem, Person, Txn,
 };
 use crate::money::Cents;
 use crate::payout::Payouts;
@@ -33,6 +34,10 @@ pub struct EventSnapshot {
     pub accounts: Vec<AccountView>,
     pub persons: Vec<PersonView>,
     pub person_totals: PersonTotals,
+    /// In creation order.
+    pub suppliers: Vec<SupplierView>,
+    /// Invoices not paid in full, the earliest due first.
+    pub open_invoices: Vec<OpenInvoice>,
     /// Transactions by date, then by id.
     pub txns: Vec<TxnView>,
     pub totals: Totals,
@@ -83,6 +88,18 @@ pub struct PersonView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
+pub struct SupplierView {
+    pub account: AccountId,
+    pub name: String,
+    #[serde(flatten)]
+    pub details: Person,
+    pub summary: SupplierSummary,
+    /// The running balance, oldest first.
+    pub entries: Vec<PersonEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct TxnView {
     #[serde(flatten)]
@@ -118,11 +135,23 @@ impl EventSnapshot {
             .collect();
         let persons = book
             .persons()
+            .filter(|(a, _)| a.kind == AccountKind::Person)
             .map(|(a, p)| PersonView {
                 account: a.id,
                 name: a.name.clone(),
                 details: p.clone(),
                 summary: ledger.person(a.id).copied().unwrap_or_default(),
+                entries: ledger.person_entries(a.id).to_vec(),
+            })
+            .collect();
+        let suppliers = book
+            .persons()
+            .filter(|(a, _)| a.kind == AccountKind::Supplier)
+            .map(|(a, p)| SupplierView {
+                account: a.id,
+                name: a.name.clone(),
+                details: p.clone(),
+                summary: ledger.supplier(a.id).copied().unwrap_or_default(),
                 entries: ledger.person_entries(a.id).to_vec(),
             })
             .collect();
@@ -149,6 +178,8 @@ impl EventSnapshot {
             accounts,
             persons,
             person_totals: ledger.person_totals(),
+            suppliers,
+            open_invoices: ledger.open_invoices().to_vec(),
             txns,
             totals: Totals {
                 income: ledger.income_total(),

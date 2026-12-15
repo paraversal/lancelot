@@ -68,9 +68,14 @@ fn type_label(book: &Book, t: &Txn) -> &'static str {
         TxnKind::Settle => {
             let to_person = t.lines.iter().any(|l| {
                 l.amount.is_positive()
-                    && book.account(l.account).map(|a| a.kind) == Some(AccountKind::Person)
+                    && matches!(
+                        book.account(l.account).map(|a| a.kind),
+                        Some(AccountKind::Person | AccountKind::Supplier)
+                    )
             });
-            if to_person {
+            if to_supplier(book, t) {
+                "Invoice payment"
+            } else if to_person {
                 "Reimbursement"
             } else {
                 "Repayment"
@@ -79,10 +84,19 @@ fn type_label(book: &Book, t: &Txn) -> &'static str {
     }
 }
 
+/// A settle that pays a supplier: the supplier's line is positive.
+fn to_supplier(book: &Book, t: &Txn) -> bool {
+    t.lines.iter().any(|l| {
+        l.amount.is_positive()
+            && book.account(l.account).map(|a| a.kind) == Some(AccountKind::Supplier)
+    })
+}
+
 fn kind_label(kind: AccountKind) -> &'static str {
     match kind {
         AccountKind::Asset => "Account",
         AccountKind::Person => "Person",
+        AccountKind::Supplier => "Supplier",
         AccountKind::Income => "Income",
         AccountKind::Expense => "Expense",
         AccountKind::Opening => "Opening",

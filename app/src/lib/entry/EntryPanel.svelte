@@ -61,7 +61,8 @@
 	}: {
 		/** The transaction being edited, or null for a new one. */
 		txn: TxnView | null;
-		/** For a new entry: start as a settle with this person, filled in from their balance. */
+		/** For a new entry: start as a settle with this person or supplier, filled in from their
+		 * balance. For a supplier that pays its invoices. */
 		settle?: AccountId | null;
 		/** For a new entry: start as what a plugin proposes (technical design §10). */
 		proposal?: EntryProposal | null;
@@ -96,6 +97,9 @@
 	let party = $state<AccountId | null>(null); // payer · destination · from · person
 	let other = $state<AccountId | null>(null); // to · account
 	let direction = $state<'reimburse' | 'repay'>('reimburse');
+	// An expense a supplier paid: an invoice the event pays later, maybe by a due date.
+	let unpaid = $state(false);
+	let due = $state<string | null>(null);
 	let date = $state<string | null>(null);
 	let counterparty = $state<string | null>(null);
 	let description = $state<string | null>(null);
@@ -118,6 +122,8 @@
 			lines,
 			party,
 			other,
+			unpaid,
+			due,
 			date,
 			counterparty,
 			description,
@@ -134,6 +140,8 @@
 			lines = [{ account: null, amount: null }];
 			party = lastPayer;
 			other = null;
+			unpaid = false;
+			due = null;
 			date = lastDate ?? todayISO();
 			counterparty = null;
 			description = null;
@@ -147,6 +155,8 @@
 		counterparty = t.counterparty;
 		description = t.description || null;
 		notes = t.notes;
+		due = t.due;
+		unpaid = e?.type === 'expense' && byId.get(e.payer)?.kind === 'supplier';
 		lines = [{ account: null, amount: null }];
 		if (e?.type === 'expense' || e?.type === 'income') {
 			party = e.type === 'expense' ? e.payer : e.destination;
@@ -172,6 +182,8 @@
 	// --- options ----------------------------------------------------------------------
 	const assets = $derived(snapshot.accounts.filter((a) => a.kind === 'asset'));
 	const people = $derived(snapshot.accounts.filter((a) => a.kind === 'person'));
+	const suppliers = $derived(snapshot.accounts.filter((a) => a.kind === 'supplier'));
+	const supplierOptions = $derived(suppliers.map((a) => ({ value: a.id, label: a.name })));
 	const sources = $derived([
 		...assets.map((a) => ({ value: a.id, label: a.name })),
 		...people.map((a) => ({ value: a.id, label: a.name, group: 'People' }))
@@ -189,7 +201,8 @@
 			.map((a) => ({ value: a.id, label: a.name, group: 'Income' })),
 		...snapshot.accounts
 			.filter((a) => a.kind === 'expense')
-			.map((a) => ({ value: a.id, label: a.name, group: 'Expenses' }))
+			.map((a) => ({ value: a.id, label: a.name, group: 'Expenses' })),
+		...suppliers.map((a) => ({ value: a.id, label: a.name, group: 'Suppliers' }))
 	]);
 	// The line's own category first, then the others under their names.
 	function budgetOptions(category: AccountId | null) {
@@ -221,11 +234,20 @@
 		}
 	}
 
-	const personOptions = $derived(people.map((a) => ({ value: a.id, label: a.name })));
+	// Settling a supplier pays its invoices.
+	const personOptions = $derived([
+		...people.map((a) => ({ value: a.id, label: a.name })),
+		...supplierOptions.map((o) => ({ ...o, group: 'Suppliers' }))
+	]);
+	const toSupplier = $derived(party !== null && byId.get(party)?.kind === 'supplier');
 	const assetOptions = $derived(assets.map((a) => ({ value: a.id, label: a.name })));
 
 	// --- derived figures --------------------------------------------------------------
-	const summary = (id: AccountId | null) => snapshot.persons.find((p) => p.account === id)?.summary;
+	const summary = (id: AccountId | null) =>
+		(
+			snapshot.persons.find((p) => p.account === id) ??
+			snapshot.suppliers.find((p) => p.account === id)
+		)?.summary;
 	const split = $derived(lines.length > 1);
 	const left = $derived(
 		split && amount !== null ? amount - lines.reduce((s, l) => s + (l.amount ?? 0), 0) : null
@@ -304,6 +326,15 @@
 		}
 	}
 
+	async function addSupplier(name: string) {
+		try {
+			return (await session.change(() => api.addSupplier(name))).id;
+		} catch (e) {
+			error = { field: 'party', message: errorMessage(e) };
+			return null;
+		}
+	}
+
 	async function addCategory(name: string) {
 		try {
 			const added = await session.change(() =>
@@ -361,7 +392,8 @@
 						counterparty,
 						notes,
 						entry,
-						total
+						total,
+						due: entry.type === 'expense' && unpaid ? due : null
 					},
 					txn?.id ?? null,
 					files,
@@ -371,7 +403,7 @@
 			pending = [];
 			removed = [];
 			lastDate = date;
-			if (kind === 'expense') lastPayer = party;
+			if (kind === 'expense' && !unpaid) lastPayer = party;
 			if (next) {
 				load(null);
 				kind = entry.type as Kind;
@@ -397,7 +429,9 @@
 		error = null;
 		lines = [{ account: null, amount: null }];
 		if (kind === 'transfer') return;
-		if (!sources.some((o) => o.value === party)) party = null;
+		if (kind !== 'expense') unpaid = false;
+		const parties = kind === 'settle' ? personOptions : unpaid ? supplierOptions : sources;
+		if (!parties.some((o) => o.value === party)) party = null;
 		if (!assetOptions.some((o) => o.value === other)) other = null;
 	}
 
@@ -424,10 +458,19 @@
 	const clearError = (name: string) => {
 		if (error?.field === name) error = null;
 	};
+	// Paid or not: an unpaid expense is paid by a supplier, which the event owes until it pays.
+	function changePaid() {
+		const parties = unpaid ? supplierOptions : sources;
+		if (!parties.some((o) => o.value === party)) party = null;
+		clearError('party');
+	}
+
 	const partyLabel = $derived(
 		txn?.kind === 'refund'
 			? 'Paid by'
-			: { expense: 'Paid by', income: 'Received by', transfer: 'From', settle: 'Person' }[kind]
+			: kind === 'expense' && unpaid
+				? 'Supplier'
+				: { expense: 'Paid by', income: 'Received by', transfer: 'From', settle: 'Person' }[kind]
 	);
 
 	// Loaded once, after everything above is defined: the ledger remounts the panel for every
@@ -484,7 +527,7 @@
 						<!-- Who and which way: two fields of one choice, so they open together (A7). -->
 						<div class="group" transition:boxOpen={{ level: level('A7') }}>
 							<ChoiceField
-								label="Person"
+								label={toSupplier ? 'Supplier' : 'Person'}
 								value={party}
 								options={personOptions}
 								addLabel="New person…"
@@ -502,8 +545,8 @@
 									label="Direction"
 									bind:value={direction}
 									options={[
-										{ value: 'reimburse', label: 'Reimburse' },
-										{ value: 'repay', label: 'Repay' }
+										{ value: 'reimburse', label: toSupplier ? 'Pay invoice' : 'Reimburse' },
+										{ value: 'repay', label: toSupplier ? 'Money back' : 'Repay' }
 									]}
 								/>
 							</div>
@@ -542,19 +585,37 @@
 						oncommit={(v) => (description = v)}
 					/>
 
+					{#if kind === 'expense'}
+						<div class="labelled" transition:boxOpen={{ level: level('A7') }}>
+							<span class="form-label">Payment</span>
+							<Segmented
+								label="Payment"
+								value={unpaid ? 'unpaid' : 'paid'}
+								onchange={(v) => {
+									unpaid = v === 'unpaid';
+									changePaid();
+								}}
+								options={[
+									{ value: 'paid', label: 'Paid' },
+									{ value: 'unpaid', label: 'Not paid yet' }
+								]}
+							/>
+						</div>
+					{/if}
+
 					{#if kind !== 'settle'}
 						<div transition:boxOpen={{ level: level('A7') }}>
 							<ChoiceField
 								label={partyLabel}
 								value={party}
-								options={kind === 'transfer' ? everywhere : sources}
-								addLabel="New person…"
+								options={kind === 'transfer' ? everywhere : unpaid ? supplierOptions : sources}
+								addLabel={unpaid ? 'New supplier…' : 'New person…'}
 								error={fieldError('party')}
 								onchange={(v) => {
 									party = v;
 									clearError('party');
 								}}
-								onadd={addPerson}
+								onadd={unpaid ? addSupplier : addPerson}
 							>
 								{#snippet hint()}{balanceHint(party) ?? ''}{/snippet}
 							</ChoiceField>
@@ -713,6 +774,15 @@
 							}}
 							oncommit={(v) => (date = v)}
 						/>
+						{#if kind === 'expense' && unpaid}
+							<DateField
+								label="Due"
+								value={due}
+								{format}
+								oninput={(v) => (due = v)}
+								oncommit={(v) => (due = v)}
+							/>
+						{/if}
 						{#if kind === 'expense' || kind === 'income'}
 							<TextField
 								label="Counterparty"

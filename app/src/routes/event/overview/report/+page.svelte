@@ -320,6 +320,20 @@
 						></tr
 					>
 				{/if}
+				{#if where.creditWithSuppliers}
+					<tr
+						><td>Credit with suppliers</td><td class="num"
+							>{formatAmount(where.creditWithSuppliers, format)}</td
+						></tr
+					>
+				{/if}
+				{#if where.owedToSuppliers}
+					<tr
+						><td>Unpaid invoices</td><td class="num"
+							>{formatAmount(-where.owedToSuppliers, format)}</td
+						></tr
+					>
+				{/if}
 				{#if where.opening}
 					<tr><td>Opening counts</td><td class="num">{formatAmount(-where.opening, format)}</td></tr
 					>

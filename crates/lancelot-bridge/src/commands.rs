@@ -159,6 +159,12 @@ pub fn run(s: &mut Service, command: &str, a: &Value) -> Result<Value> {
             json(s.add(|b| b.add_person(&name, person.unwrap_or_default())))
         }
 
+        "supplier_add" => {
+            let name: String = arg(a, "name")?;
+            let details: Option<Person> = arg(a, "details")?;
+            json(s.add(|b| b.add_supplier(&name, details.unwrap_or_default())))
+        }
+
         "person_update" => {
             let id = arg(a, "id")?;
             let name: String = arg(a, "name")?;

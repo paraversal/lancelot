@@ -8,6 +8,7 @@ import type { ClosingCount } from "./ClosingCount";
 import type { CostCentre } from "./CostCentre";
 import type { Event } from "./Event";
 import type { MoneyLocation } from "./MoneyLocation";
+import type { OpenInvoice } from "./OpenInvoice";
 import type { OpenItem } from "./OpenItem";
 import type { Payouts } from "./Payouts";
 import type { PersonTotals } from "./PersonTotals";
@@ -15,6 +16,7 @@ import type { PersonView } from "./PersonView";
 import type { PluginRecord } from "./PluginRecord";
 import type { Profitability } from "./Profitability";
 import type { ReconciliationStatus } from "./ReconciliationStatus";
+import type { SupplierView } from "./SupplierView";
 import type { TicketSettings } from "./TicketSettings";
 import type { Tickets } from "./Tickets";
 import type { Totals } from "./Totals";
@@ -29,6 +31,14 @@ ticketSettings: TicketSettings,
  * All accounts and categories, in creation order, each with its displayed balance.
  */
 accounts: Array<AccountView>, persons: Array<PersonView>, personTotals: PersonTotals, 
+/**
+ * In creation order.
+ */
+suppliers: Array<SupplierView>, 
+/**
+ * Invoices not paid in full, the earliest due first.
+ */
+openInvoices: Array<OpenInvoice>, 
 /**
  * Transactions by date, then by id.
  */
