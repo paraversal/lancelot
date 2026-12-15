@@ -183,6 +183,39 @@ pub fn allocate(total: Cents, n: usize) -> Result<Vec<Cents>, MoneyError> {
         .collect())
 }
 
+/// Splits a non-negative `total` in proportion to non-negative `weights`, summing exactly to
+/// `total`: each part is rounded down, and the cents left go to the first parts with a weight.
+/// Parts without weight get nothing; with no weight at all, the first part gets everything.
+pub fn allocate_by(total: Cents, weights: &[Cents]) -> Result<Vec<Cents>, MoneyError> {
+    if weights.is_empty() {
+        return Err(MoneyError::ZeroParts);
+    }
+    let sum: i128 = weights.iter().map(|w| i128::from(w.0.max(0))).sum();
+    if sum == 0 {
+        let mut parts = vec![Cents::ZERO; weights.len()];
+        parts[0] = total;
+        return Ok(parts);
+    }
+    let mut parts: Vec<i64> = weights
+        .iter()
+        .map(|w| {
+            let share = i128::from(total.0) * i128::from(w.0.max(0)) / sum;
+            i64::try_from(share).map_err(|_| MoneyError::Overflow)
+        })
+        .collect::<Result<_, _>>()?;
+    let mut left = total.0 - parts.iter().sum::<i64>();
+    for (part, w) in parts.iter_mut().zip(weights) {
+        if left == 0 {
+            break;
+        }
+        if w.0 > 0 {
+            *part += left.signum();
+            left -= left.signum();
+        }
+    }
+    parts.into_iter().map(Cents::new).collect()
+}
+
 /// `amount × bp / 10 000`, rounded half away from zero to the cent.
 ///
 /// For the non-negative amounts where percentages are used (fees, refunds) this is the

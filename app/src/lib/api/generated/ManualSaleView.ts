@@ -2,14 +2,23 @@
 import type { AccountId } from "./AccountId";
 import type { Cents } from "./Cents";
 import type { ManualSaleId } from "./ManualSaleId";
+import type { MethodId } from "./MethodId";
 import type { TierId } from "./TierId";
 import type { TxnId } from "./TxnId";
 
 export type ManualSaleView = { gross: Cents, 
 /**
+ * Its payment method's fee.
+ */
+fees: Cents, 
+/**
  * The generated income, absent for free tickets.
  */
 txn: TxnId | null, id: ManualSaleId, tier: TierId, count: number, 
+/**
+ * How it was paid: its fee. The money still goes to `destination`.
+ */
+method: MethodId, 
 /**
  * The account or person who received the money.
  */

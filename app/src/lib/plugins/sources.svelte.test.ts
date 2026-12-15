@@ -56,7 +56,11 @@ describe('The data source form', () => {
 		});
 		expect(JSON.stringify(save.mock.calls[0])).not.toContain('Bearer');
 		expect(saveToken).toHaveBeenCalledWith('ticket-api', 'Bearer x');
-		expect(pull).toHaveBeenCalledWith('ticket-api', ['tier', 'order'], ['order']);
+		expect(pull).toHaveBeenCalledWith(
+			'ticket-api',
+			['tier', 'order', 'payment'],
+			['order', 'payment']
+		);
 		expect(screen.getByTestId('data-source-result').textContent).toContain('Regular · 1');
 	});
 
@@ -66,12 +70,13 @@ describe('The data source form', () => {
 		const shape = () => screen.getByTestId('data-source-shape').textContent;
 		expect(screen.getByText('Data shape')).toBeTruthy();
 		expect(shape()).toBe(
-			'{\n  "tickets": [\n    {\n      "tier": "Regular",\n      "order": "1042"\n    }\n  ]\n}'
+			'{\n  "tickets": [\n    {\n      "tier": "Regular",\n      "order": "1042",\n      "payment": "PayPal"\n    }\n  ]\n}'
 		);
 
 		await fireEvent.input(screen.getByLabelText('List'), { target: { value: 'sales' } });
 		await fireEvent.input(screen.getByLabelText('Tier'), { target: { value: 'kind' } });
 		await fireEvent.input(screen.getByLabelText('Order'), { target: { value: '' } });
+		await fireEvent.input(screen.getByLabelText('Payment'), { target: { value: '' } });
 		expect(shape()).toBe('{\n  "sales": [\n    {\n      "kind": "Regular"\n    }\n  ]\n}');
 	});
 
@@ -81,7 +86,7 @@ describe('The data source form', () => {
 		vi.spyOn(api, 'pullDataSource').mockResolvedValue(pulled([{ tier: 'Regular' }]));
 		render(DataSourceForm, { id: 'ticket-api', spec });
 		await fireEvent.click(button(/Set up/));
-		expect(screen.getByText(/Optional. Leave it empty/)).toBeTruthy();
+		expect(screen.getAllByText(/Optional. Leave it empty/)).toHaveLength(2);
 
 		await fireEvent.input(screen.getByLabelText('Tier'), { target: { value: ' ' } });
 		await fireEvent.click(button(/Save and test/));

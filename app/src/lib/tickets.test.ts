@@ -7,12 +7,18 @@ import type { TierFigures } from './api/generated/TierFigures';
 import type { Tickets } from './api/generated/Tickets';
 import {
 	conflictCount,
+	expectedRate,
 	feeInput,
+	feeOn,
+	feeOnPlan,
+	formatHundredths,
 	formatFee,
 	labelStep,
+	methodFee,
 	otherTicketIncome,
 	parseCount,
 	parseFee,
+	parseOrderSize,
 	salesBars,
 	totalQuota
 } from './tickets';
@@ -28,7 +34,7 @@ describe('other ticket income', () => {
 	it('leaves out generated income', () => {
 		const txns = snapshot.txns.map((t) =>
 			t.lines.some((l) => l.account === category.id)
-				? { ...t, origin: { type: 'ticketImport' as const, tier: 1 } }
+				? { ...t, origin: { type: 'ticketImport' as const, method: 1 } }
 				: t
 		);
 		expect(otherTicketIncome({ ...snapshot, txns })).toBe(0);
@@ -136,5 +142,69 @@ describe('sales chart', () => {
 		expect(labelStep(6, 355)).toBe(1);
 		expect(labelStep(30, 355)).toBe(5);
 		expect(labelStep(1, 10)).toBe(1);
+	});
+});
+
+describe("a payment method's fee", () => {
+	// The amount has a non-breaking space before the euro sign.
+	const plain = (text: string) => text.replace(/\s/g, ' ');
+
+	it('names the fixed part, the percentage and what the fixed part is charged on', () => {
+		const fee = { fixed: 39, feeBp: 299, chargedPer: 'order' as const };
+		expect(plain(methodFee(fee, 'de'))).toBe('0,39 € + 2,99 % per order');
+		expect(plain(methodFee({ ...fee, chargedPer: 'ticket' }, 'de'))).toBe(
+			'0,39 € + 2,99 % per ticket'
+		);
+	});
+
+	it('is charged per ticket when there is no fixed part, and none at all says so', () => {
+		expect(plain(methodFee({ fixed: 0, feeBp: 250, chargedPer: 'order' }, 'en'))).toBe(
+			'2.5% per ticket'
+		);
+		expect(plain(methodFee({ fixed: 0, feeBp: 0, chargedPer: 'order' }, 'en'))).toBe('No fee');
+	});
+
+	it('leaves out what it is charged on when it is not given', () => {
+		expect(plain(methodFee({ fixed: 0, feeBp: 200 }, 'de'))).toBe('2 %');
+	});
+});
+
+describe('fees as the core works them out', () => {
+	const paypal = { id: 1, fixed: 39, feeBp: 299, chargedPer: 'order' as const };
+	const transfer = { id: 2, fixed: 0, feeBp: 0, chargedPer: 'order' as const };
+	const noShop = { fixed: 0, feeBp: 0 };
+
+	it('weights the methods by their shares and spreads a fixed fee over the order', () => {
+		// The same figures as payments.rs.
+		const planned = { 1: 7000, 2: 3000 };
+		expect(expectedRate([paypal, transfer], noShop, planned, 200)).toEqual({
+			fixed: 14,
+			feeBp: 209
+		});
+		expect(expectedRate([paypal, transfer], noShop, planned, 100).fixed).toBe(27);
+		expect(expectedRate([paypal, transfer], noShop, { 1: 3333, 2: 6667 }, 150)).toEqual({
+			fixed: 9,
+			feeBp: 100
+		});
+		// No shares: the methods count equally. The shop fee comes on top.
+		expect(expectedRate([paypal, transfer], { fixed: 10, feeBp: 50 }, {}, 100)).toEqual({
+			fixed: 30,
+			feeBp: 200
+		});
+	});
+
+	it('rounds a fee half-up, once for many tickets', () => {
+		expect(feeOn({ fixed: 0, feeBp: 250 }, 2500)).toBe(63);
+		expect(feeOn({ fixed: 40, feeBp: 250 }, 0)).toBe(0);
+		expect(feeOnPlan({ fixed: 20, feeBp: 299 }, 250, 3750)).toBe(162);
+	});
+
+	it('reads and writes tickets per order', () => {
+		expect(parseOrderSize('1,5')).toBe(150);
+		expect(parseOrderSize('2')).toBe(200);
+		expect(parseOrderSize('0,5')).toBeNull();
+		expect(parseOrderSize('x')).toBeNull();
+		expect(formatHundredths(150, 'de')).toBe('1,5');
+		expect(formatHundredths(12246, 'en')).toBe('122.46');
 	});
 });

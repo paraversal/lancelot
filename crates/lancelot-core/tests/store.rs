@@ -891,7 +891,6 @@ fn a_generated_entry_written_wrong_is_caught_although_loading_regenerates_it() {
             b.add_tier(TierDraft {
                 name: "Regular".into(),
                 price: eur("10,00"),
-                fee_bp: 0,
                 quota: None,
                 aliases: Vec::new(),
             })
@@ -900,6 +899,7 @@ fn a_generated_entry_written_wrong_is_caught_although_loading_regenerates_it() {
     let error = store
         .change(|b| {
             b.add_manual_sale(ManualSaleDraft {
+                method: default_method(b),
                 tier,
                 count: 1,
                 destination: anna,
@@ -965,7 +965,6 @@ fn deleting_an_import_is_logged_once() {
     let tier = |name: &str, price| TierDraft {
         name: name.into(),
         price: eur(price),
-        fee_bp: 0,
         quota: None,
         aliases: Vec::new(),
     };
@@ -1015,7 +1014,30 @@ fn every_kind_of_transfer_and_setting_survives_reopening() {
         },
     );
     store.change(|b| b.set_net_movement(cash, true)).unwrap();
-    store.change(|b| b.set_ticket_account(Some(cash))).unwrap();
+    store
+        .change(|b| {
+            let id = b.ticket_settings().default_method.unwrap();
+            let mut draft = b.payment_method(id).unwrap().draft.clone();
+            draft.account = Some(cash);
+            b.update_payment_method(id, draft.clone())?;
+            let card = b.add_payment_method(PaymentMethodDraft {
+                name: "Card".into(),
+                aliases: vec!["Kreditkarte".into()],
+                fixed: eur("0,35"),
+                fee_bp: 150,
+                charged_per: ChargedPer::Ticket,
+                ..draft
+            })?;
+            b.set_default_method(card)?;
+            b.set_shop_fee(ShopFee {
+                fixed: eur("0,99"),
+                fee_bp: 100,
+            })?;
+            b.set_planned_order_size(250)?;
+            b.set_default_method(id)?;
+            b.delete_payment_method(card)
+        })
+        .unwrap();
     let centre = store.change(|b| b.add_cost_centre("Gone")).unwrap();
     store.change(|b| b.delete_cost_centre(centre)).unwrap();
     store.change(|b| b.set_tickets_enabled(false)).unwrap();
@@ -1065,4 +1087,20 @@ fn an_event_with_a_single_cash_account_opens_again() {
             .account_by_name(AccountKind::Asset, "Cash box")
             .is_none()
     );
+}
+
+#[test]
+fn fees_on_ticket_income_are_kept_in_the_file() {
+    let dir = TempDir::new().unwrap();
+    let (mut store, path) = create(&dir);
+    store.change(|b| b.set_tickets_enabled(true)).unwrap();
+    let line = store.change(|b| b.plan_ticket_fees()).unwrap();
+    let book = store.book().clone();
+    drop(store);
+    let (reopened, report) = open(&path);
+    assert!(report.is_clean());
+    assert_eq!(reopened.book(), &book);
+    let lines: Vec<_> = reopened.book().budget_lines().collect();
+    assert_eq!(lines[0].id, line);
+    assert_eq!(lines[0].draft.estimate, Estimate::TicketFees);
 }

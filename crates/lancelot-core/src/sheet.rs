@@ -79,10 +79,15 @@ impl TicketBatch {
                     let mut cells = r.cells.into_iter();
                     let tier = cells.next().filter(|t| !t.is_empty())?;
                     match cells.next() {
-                        None => Some(BatchTicket { tier, order: None }),
+                        None => Some(BatchTicket {
+                            tier,
+                            order: None,
+                            method: None,
+                        }),
                         Some(order) if !order.is_empty() => Some(BatchTicket {
                             tier,
                             order: Some(order),
+                            method: None,
                         }),
                         Some(_) => None,
                     }
@@ -320,7 +325,8 @@ mod tests {
             batch.tickets,
             [BatchTicket {
                 tier: "Regular".into(),
-                order: Some("1".into())
+                order: Some("1".into()),
+                method: None,
             }]
         );
     }

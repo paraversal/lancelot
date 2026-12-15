@@ -8,7 +8,7 @@ use serde::Serialize;
 use time::{Date, OffsetDateTime};
 use ts_rs::TS;
 
-use crate::budget::Budget;
+use crate::budget::{Budget, TicketPlanning};
 use crate::entry::{Entry, SettleDirection, TxnDraft, build_lines, txn_amount, txn_follows_rules};
 use crate::error::DomainError;
 use crate::iban::validate_bic;
@@ -19,12 +19,15 @@ use crate::model::{
     CostCentre, CostCentreId, Estimate, Event, EventDetails, Line, OpenItem, Person,
     PluginRecordId, Reconciliation, ReconciliationId, Role, Txn, TxnId, TxnKind,
 };
-use crate::model::{CancellationId, ImportId, ManualSaleId, Origin, TierId};
+use crate::model::{CancellationId, ImportId, ManualSaleId, MethodId, Origin, TierId};
 use crate::money::Cents;
+use crate::payments::{PaymentMethod, ShopFee};
 use crate::payout::{Payouts, payouts};
 use crate::plugin::PluginRecord;
 use crate::sales::Profitability;
-use crate::tickets::{Cancellation, ManualSale, TicketImport, TicketSettings, Tickets, Tier};
+use crate::tickets::{
+    Cancellation, ManualSale, Pricing, TicketImport, TicketSettings, Tickets, Tier,
+};
 
 mod assumptions;
 mod cost_centres;
@@ -58,6 +61,7 @@ pub struct Book {
     budget_lines: BTreeMap<BudgetLineId, BudgetLine>,
     assumptions: BTreeMap<AssumptionId, Assumption>,
     tiers: BTreeMap<TierId, Tier>,
+    methods: BTreeMap<MethodId, PaymentMethod>,
     imports: BTreeMap<ImportId, TicketImport>,
     manual_sales: BTreeMap<ManualSaleId, ManualSale>,
     cancellations: BTreeMap<CancellationId, Cancellation>,
@@ -72,8 +76,8 @@ pub struct Book {
     profitability: Option<Profitability>,
 }
 
-/// The ids the next new account, transaction, attachment, budget line, assumption, tier, import,
-/// manual sale, cancellation, cost centre, plugin record and checkpoint get. Ids are never reused, so the change log stays unambiguous after deletions.
+/// The ids the next new account, transaction, attachment, budget line, assumption, tier, payment
+/// method, import, manual sale, cancellation, cost centre, plugin record and checkpoint get. Ids are never reused, so the change log stays unambiguous after deletions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NextIds {
     pub account: i64,
@@ -82,6 +86,7 @@ pub struct NextIds {
     pub budget_line: i64,
     pub assumption: i64,
     pub tier: i64,
+    pub method: i64,
     pub import: i64,
     pub manual_sale: i64,
     pub cancellation: i64,
@@ -104,6 +109,7 @@ pub struct BookParts {
     pub budget_lines: Vec<BudgetLine>,
     pub assumptions: Vec<Assumption>,
     pub tiers: Vec<Tier>,
+    pub methods: Vec<PaymentMethod>,
     pub imports: Vec<TicketImport>,
     pub manual_sales: Vec<ManualSale>,
     pub cancellations: Vec<Cancellation>,
@@ -144,7 +150,9 @@ impl Book {
             },
             ticket_settings: TicketSettings {
                 enabled: true,
-                account: None,
+                default_method: None,
+                shop_fee: ShopFee::default(),
+                planned_order_size: 100,
             },
             accounts: BTreeMap::new(),
             persons: BTreeMap::new(),
@@ -155,6 +163,7 @@ impl Book {
             budget_lines: BTreeMap::new(),
             assumptions: BTreeMap::new(),
             tiers: BTreeMap::new(),
+            methods: BTreeMap::new(),
             imports: BTreeMap::new(),
             manual_sales: BTreeMap::new(),
             cancellations: BTreeMap::new(),
@@ -167,6 +176,7 @@ impl Book {
                 budget_line: 1,
                 assumption: 1,
                 tier: 1,
+                method: 1,
                 import: 1,
                 manual_sale: 1,
                 cancellation: 1,
@@ -203,7 +213,7 @@ impl Book {
         for name in DEFAULT_EXPENSE {
             book.insert_account(AccountKind::Expense, name, None);
         }
-        book.ticket_settings.account = Some(main);
+        book.insert_default_method(main);
         book.event.default_reimbursement_account = main;
         book.recompute()?;
         Ok(book)
@@ -290,6 +300,14 @@ impl Book {
             }
             budget_lines.insert(b.id, b);
         }
+        if budget_lines
+            .values()
+            .filter(|b| b.draft.estimate == Estimate::TicketFees)
+            .count()
+            > 1
+        {
+            return Err(bad("two budget lines plan the fees on ticket income"));
+        }
 
         let mut txns = BTreeMap::new();
         for t in parts.txns {
@@ -346,22 +364,19 @@ impl Book {
 
         let plugin_records = plugins::check_records(parts.plugin_records, &parts.next)?;
 
-        let (tiers, imports, manual_sales, cancellations) = tickets::check_parts(
-            parts.tiers,
-            parts.imports,
-            parts.manual_sales,
-            parts.cancellations,
+        let ticket_settings = parts.ticket_settings;
+        let (tiers, methods, imports, manual_sales, cancellations) = tickets::check_parts(
+            tickets::StoredTickets {
+                tiers: parts.tiers,
+                methods: parts.methods,
+                imports: parts.imports,
+                sales: parts.manual_sales,
+                cancellations: parts.cancellations,
+            },
+            &ticket_settings,
             &parts.next,
             &accounts,
         )?;
-        let ticket_settings = parts.ticket_settings;
-        let account_ok = match ticket_settings.account {
-            Some(id) => accounts.get(&id).map(|a| a.kind) == Some(AccountKind::Asset),
-            None => imports.is_empty(),
-        };
-        if !account_ok || (!ticket_settings.enabled && !tiers.is_empty()) {
-            return Err(bad("ticket settings do not fit the tickets"));
-        }
 
         let book = Book {
             event: parts.event,
@@ -375,6 +390,7 @@ impl Book {
             budget_lines,
             assumptions,
             tiers,
+            methods,
             imports,
             manual_sales,
             cancellations,
@@ -602,7 +618,7 @@ impl Book {
             let in_use = account.role.is_some()
                 || account.kind == AccountKind::Opening
                 || book.event.default_reimbursement_account == id
-                || book.ticket_settings.account == Some(id)
+                || book.methods.values().any(|m| m.draft.account == Some(id))
                 || book.closing_counts.contains_key(&id)
                 || book.reconciliations.values().any(|r| r.account == id)
                 || book.category_in_use(id)
@@ -999,6 +1015,7 @@ impl Book {
         self.change(|book| {
             let draft =
                 clean_budget_line(draft, &book.accounts, &book.cost_centres, &book.assumptions)?;
+            one_ticket_fees_line(&book.budget_lines, None, &draft)?;
             let id = BudgetLineId(book.next.budget_line);
             book.next.budget_line += 1;
             book.budget_lines.insert(id, BudgetLine { id, draft });
@@ -1016,6 +1033,7 @@ impl Book {
         self.change(|book| {
             let draft =
                 clean_budget_line(draft, &book.accounts, &book.cost_centres, &book.assumptions)?;
+            one_ticket_fees_line(&book.budget_lines, Some(id), &draft)?;
             let line = book
                 .budget_lines
                 .get(&id)
@@ -1217,13 +1235,18 @@ impl Book {
 
     /// Recomputes the ticket figures, the ledger and the budget.
     fn recompute(&mut self) -> Result<(), DomainError> {
+        let pricing = Pricing {
+            tiers: &self.tiers,
+            methods: &self.methods,
+            shop_fee: self.ticket_settings.shop_fee,
+        };
         self.tickets = Tickets::compute(
-            &self.tiers,
+            &pricing,
+            self.ticket_settings,
             &self.imports,
             &self.manual_sales,
             &self.cancellations,
             &self.generated_txns(),
-            self.ticket_settings.account,
         )?;
         let with_attachments: BTreeSet<TxnId> = self.attachments.values().map(|a| a.txn).collect();
         self.ledger = Ledger::compute(LedgerInput {
@@ -1233,9 +1256,8 @@ impl Book {
             reconciliations: &self.reconciliations,
             with_attachments: &with_attachments,
             tickets: TicketIncome {
-                account: self.ticket_settings.account,
                 sheet_income: &crate::tickets::sheet_income(
-                    &self.tiers,
+                    &pricing,
                     &self.imports,
                     &self.cancellations,
                 )?,
@@ -1248,6 +1270,10 @@ impl Book {
             &self.cost_centres,
             &self.txns,
             &self.ledger,
+            TicketPlanning {
+                rate: self.tickets.expected_fee,
+                average_price: average_price(&self.tiers),
+            },
         )?;
         self.payouts = payouts(self)?;
         self.profitability = if self.budget_lines.is_empty() || !self.ticket_settings.enabled {
@@ -1374,7 +1400,35 @@ fn clean_details(d: EventDetails) -> Result<EventDetails, DomainError> {
     })
 }
 
-/// A trimmed description, an income or expense category and an estimate that fits.
+/// The average price of the tiers that cost something, half-up to the cent.
+fn average_price(tiers: &BTreeMap<TierId, Tier>) -> Option<Cents> {
+    let prices: Vec<i64> = tiers
+        .values()
+        .map(|t| t.draft.price.get())
+        .filter(|p| *p > 0)
+        .collect();
+    let n = i64::try_from(prices.len()).ok().filter(|n| *n > 0)?;
+    let sum: i64 = prices.iter().sum();
+    Cents::new((sum * 2 + n) / (n * 2)).ok()
+}
+
+/// Fees on ticket income are planned by one line at most, or they would count twice.
+fn one_ticket_fees_line(
+    lines: &BTreeMap<BudgetLineId, BudgetLine>,
+    id: Option<BudgetLineId>,
+    draft: &BudgetLineDraft,
+) -> Result<(), DomainError> {
+    let other = lines
+        .values()
+        .any(|b| Some(b.id) != id && b.draft.estimate == Estimate::TicketFees);
+    if draft.estimate == Estimate::TicketFees && other {
+        return Err(DomainError::TicketFeesEstimate);
+    }
+    Ok(())
+}
+
+/// A trimmed description, an income or expense category and an estimate that fits. Fees on
+/// ticket income only on the ticket fees category.
 fn clean_budget_line(
     d: BudgetLineDraft,
     accounts: &BTreeMap<AccountId, Account>,
@@ -1422,6 +1476,11 @@ fn clean_budget_line(
             return Err(DomainError::NegativeAmount {
                 field: "estimate.unitPrice".into(),
             });
+        }
+        Estimate::TicketFees
+            if accounts.get(&d.category).and_then(|a| a.role) != Some(Role::TicketFees) =>
+        {
+            return Err(DomainError::TicketFeesEstimate);
         }
         _ => {}
     }

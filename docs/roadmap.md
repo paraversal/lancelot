@@ -1,6 +1,6 @@
 # Lancelot — Roadmap
 
-Status: v0.11. Phases 1 and 2 are built, and most of what's left of them needs a real event. The roadmap builds on [requirements v0.13](requirements.md) and the [design notes](design/README.md), and what exists today is listed in [features](features.md). Finished work is kept to a summary here; the full checklists are in git, with `git show 16fd479:docs/roadmap.md`.
+Status: v0.12. Phases 1 and 2 are built, and most of what's left of them needs a real event. The roadmap builds on [requirements v0.14](requirements.md) and the [design notes](design/README.md), and what exists today is listed in [features](features.md). Finished work is kept to a summary here; the full checklists are in git, with `git show 16fd479:docs/roadmap.md`.
 
 ## Next step
 
@@ -27,6 +27,7 @@ First try the data sources in the desktop app with a real provider and a token i
 | Date of the next event: not soon, no deadline | M5           | you    |
 | Apple Developer account for signing           | after v0.1.0 | you    |
 | Sale date column in the ticket sheet          | M8           | Association |
+| Payment column in the ticket sheet            | real fees    | Association |
 | A real (anonymised) ticket sheet as a fixture | M7           | you    |
 
 ## How we work
@@ -72,6 +73,10 @@ fixtures/                  ticket sheets (.ods), receipts, format cases; the sam
 - **M8 · Ticket statistics and profitability.** Sales over time, places against the quota and break-even, on the Tickets page and the Overview (R-TKT-8, R-TKT-9).
 - **M9 · Cost centres and Drinks.** Cost centre tags with a P&L and plan vs actual, and the Drinks page, which became a plugin in Stage 7 (R-CC-1, R-CC-2, R-BUD-3, R-SET-3, R-DRK-1 to R-DRK-6).
 - **M10 · Reconciliation and templates.** Statement checkpoints, new events from a template, and copying from another event (R-ACC-4, R-ISO-2, R-ISO-4, R-SET-5, R-EVT-3).
+
+### Payment methods
+
+Ticket fees are charged per payment method, with a shop fee on top, worked out for planning from the expected mix, and booked to the account each method's money arrives in ([plan](plans/payment-methods.md), R-TKT-20). The association's sheet has no payment column yet, so everything is paid the default way: set the real fees on that method.
 
 ### User manual
 

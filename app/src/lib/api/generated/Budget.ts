@@ -4,6 +4,7 @@ import type { CategoryFigures } from "./CategoryFigures";
 import type { Cents } from "./Cents";
 import type { CostCentreFigures } from "./CostCentreFigures";
 import type { Figures } from "./Figures";
+import type { PlannedTickets } from "./PlannedTickets";
 
 /**
  * The budget of an event: per line, per category and in total.
@@ -28,4 +29,9 @@ fromPlan: Cents,
 /**
  * Every cost centre, in creation order (R-BUD-3).
  */
-costCentres: Array<CostCentreFigures>, };
+costCentres: Array<CostCentreFigures>, 
+/**
+ * The tickets the ticket income lines plan for, which fees on ticket income are worked out
+ * from (R-BUD-1).
+ */
+ticketIncome: PlannedTickets, };

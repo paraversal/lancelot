@@ -9,4 +9,4 @@ export type Estimate = { "type": "amount", amount: Cents, } | { "type": "quantit
 /**
  * The assumptions the quantity is multiplied by, each at most once.
  */
-per: Array<AssumptionId>, };
+per: Array<AssumptionId>, } | { "type": "ticketFees" };

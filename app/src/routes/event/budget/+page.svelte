@@ -14,6 +14,8 @@
 	import Button from '#lib/components/Button.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { formatAmount } from '#lib/format.ts';
+	import { api } from '#lib/api/index.ts';
+	import { feeOnPlan, formatHundredths, methodFee } from '#lib/tickets.ts';
 	import { boxOpen, riseIn } from '#lib/motion/effects.ts';
 	import { level } from '#lib/motion/mode.svelte.ts';
 	import MovingAmount from '#lib/motion/MovingAmount.svelte';
@@ -100,6 +102,20 @@
 			description: snapshot.budgetLines.find((b) => b.id === f.line)?.description ?? ''
 		}))
 	);
+
+	// Ticket income is planned but its fees aren't: offer the line that works them out (R-BUD-1).
+	const unplannedFees = $derived(
+		!session.closed &&
+			snapshot.ticketSettings.enabled &&
+			budget.ticketIncome.tickets > 0 &&
+			!snapshot.budgetLines.some((b) => b.estimate.type === 'ticketFees')
+	);
+	async function planFees() {
+		const known = new Set(snapshot.budgetLines.map((b) => b.id));
+		const event = await session.change(() => api.planTicketFees());
+		const added = event.snapshot.budgetLines.find((b) => !known.has(b.id));
+		if (added) open(added.id);
+	}
 
 	let selected = $state<number | null>(null);
 	let adding = $state<AccountId | null | false>(false);
@@ -327,6 +343,10 @@
 												<span class="formula"
 													>{formula(r.line.estimate, snapshot.assumptions, format)}</span
 												>
+											{:else if r.line.estimate.type === 'ticketFees'}
+												<span class="formula"
+													>{methodFee(snapshot.tickets.expectedFee, format)} per ticket</span
+												>
 											{/if}
 											{#if r.line.complete}<span class="done" title="Complete"
 													><Icon name="check" size={14} /></span
@@ -391,6 +411,25 @@
 				{/if}
 			{/if}
 		</div>
+
+		{#if unplannedFees}
+			<p class="suggest">
+				<span
+					>The ticket income lines plan {formatHundredths(budget.ticketIncome.tickets, format)} tickets.
+					Their fees come to about {formatAmount(
+						feeOnPlan(
+							snapshot.tickets.expectedFee,
+							budget.ticketIncome.tickets,
+							budget.ticketIncome.gross
+						),
+						format
+					)}.</span
+				>
+				<Button icon="plus" label="Plan fees on ticket income" onclick={planFees}
+					>Plan fees on ticket income</Button
+				>
+			</p>
+		{/if}
 	</section>
 
 	{#if adding !== false}
@@ -515,6 +554,16 @@
 	.furthest button:hover .title {
 		text-decoration: underline;
 		text-underline-offset: 3px;
+	}
+
+	.suggest {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--spacing-4);
+		margin: 0;
+		color: var(--color-ink-muted);
+		font-size: var(--type-sm);
 	}
 
 	.table {

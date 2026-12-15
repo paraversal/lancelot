@@ -14,7 +14,7 @@ use crate::budget::Budget;
 use crate::error::DomainError;
 use crate::model::{CancellationId, ImportId, ManualSaleId, TierId};
 use crate::money::{Cents, MoneyError};
-use crate::tickets::{Cancellation, ManualSale, TicketImport, TicketTotals, Tickets, Tier};
+use crate::tickets::{Cancellation, ManualSale, Pricing, TicketImport, TicketTotals, Tickets};
 
 /// Where the sales stood on one day, with the tiers in creation order. Money uses today's tier
 /// prices, like the generated income.
@@ -81,7 +81,7 @@ fn steps_from_snapshots<'a>(
 /// Sold, cancelled and money over time, oldest first (R-TKT-8). The last point equals the
 /// current totals.
 pub(crate) fn sales_over_time(
-    tiers: &BTreeMap<TierId, Tier>,
+    pricing: &Pricing<'_>,
     imports: &[&TicketImport],
     sales: &BTreeMap<ManualSaleId, ManualSale>,
     cancellations: &BTreeMap<CancellationId, Cancellation>,
@@ -89,8 +89,8 @@ pub(crate) fn sales_over_time(
     steps_from_snapshots(imports, sales, cancellations)
         .into_iter()
         .map(|step| {
-            let (figures, total) = crate::tickets::figures_at(
-                tiers,
+            let figures = crate::tickets::figures_at(
+                pricing,
                 step.imports,
                 sales,
                 cancellations,
@@ -100,10 +100,11 @@ pub(crate) fn sales_over_time(
                 date: step.date,
                 import: step.import,
                 tiers: figures
+                    .per_tier
                     .into_iter()
                     .map(|(tier, figures)| TierSales { tier, figures })
                     .collect(),
-                total,
+                total: figures.total,
             })
         })
         .collect()
@@ -134,7 +135,7 @@ pub struct Profitability {
 #[serde(rename_all = "camelCase")]
 pub struct TierBreakEven {
     pub tier: TierId,
-    /// What one more ticket brings in: its price minus the platform's fee.
+    /// What one more ticket brings in: its price minus the expected fee ([`Tickets::expected_fee`]).
     pub net_price: Cents,
     /// More tickets of this tier alone that close the gap.
     pub tickets: u32,
@@ -156,7 +157,8 @@ impl Profitability {
         let mut paying = 0u32;
         let mut places_left = Some(0u32);
         for t in &tickets.tiers {
-            let net_price = t.tier.money(1)?.net;
+            let price = t.tier.draft.price;
+            let net_price = price.checked_sub(tickets.expected_fee.fee(price)?)?;
             if !net_price.is_positive() {
                 continue;
             }

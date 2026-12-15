@@ -1,6 +1,6 @@
 # Lancelot — Technical design
 
-Status: v0.3. It implements [requirements v0.13](requirements.md) and follows the [roadmap](roadmap.md). It records decisions and invariants that the code does not explain by itself. For module layout, signatures, the commands and the routes, read the code.
+Status: v0.3. It implements [requirements v0.14](requirements.md) and follows the [roadmap](roadmap.md). It records decisions and invariants that the code does not explain by itself. For module layout, signatures, the commands and the routes, read the code.
 
 ## 1. Components
 
@@ -24,7 +24,7 @@ Status: v0.3. It implements [requirements v0.13](requirements.md) and follows th
 
 **Rules:**
 
-- No arithmetic on money in TypeScript. The UI receives every figure from the core, already computed, as integer cents. It only _formats_ them. The one exception is a plugin's own figures, which never affect the ledger (§10).
+- No arithmetic on money in TypeScript. The UI receives every figure from the core, already computed, as integer cents. It only _formats_ them. There are two exceptions, neither of which reaches the ledger: a plugin's own figures (§10), and the expected fee shown while a mix is typed or tried, which `lib/tickets.ts` works out by the core's rule (§3.4). Every figure that is kept comes from the core.
 - One window holds one open event. App-wide settings live outside the event files (§6.4).
 
 ## 2. Money
@@ -54,11 +54,11 @@ Examples:
   - `percent_bp(25,00 €, 250)` → `0,63 €` (exactly 0,625)
   - `percent_bp(32,00 €, 250)` → `0,80 €`
 
-**Per-ticket rule** (R-TKT-10, R-TKT-15): the fee and the refund are computed for **one ticket**, then multiplied by the count.
+**Refunds are per ticket** (R-TKT-15): the refund is computed for **one ticket**, then multiplied by the count, and `ticket_share` is the one place for it. A fee per ticket (R-TKT-10) rounds the same way. A fee per order is computed on the order's gross and then split over its tiers with `allocate` by gross, so the parts add up to it. All fee rules are in `payments.rs`, and the UI has no rounding of its own for a kept figure.
 
-- Example: fee for 128 × Regular at 32 € with a 2.5 % fee = `128 × 0,80 €` = `102,40 €`.
+- Example: a 2.5 % fee per ticket on 128 × Regular at 32 € = `128 × 0,80 €` = `102,40 €`.
 - Example: refund for 3 × Early Bird at 25 € with a 50 % refund = `3 × percent_bp(25,00 €, 5000)` = `3 × 12,50 €` = `37,50 €`.
-- `ticket_share` is the one place for this rule. The forms preview through the command of the same name, and the UI has no rounding of its own.
+- Example: one order of 2 × 15 € and 1 × 25 € paid with PayPal (0,39 € + 2,99 %, per order) = `0,39 € + percent_bp(55,00 €, 299)` = `2,03 €`, booked as `1,11 € + 0,92 €` to the two tiers.
 
 **Quantity × unit price** (budget lines, drink products) is an exact multiplication, so no rounding is needed.
 
@@ -106,9 +106,11 @@ Check against Bob from requirements §4.1:
 
 ### 3.2 Schema
 
-The schema is [`crates/lancelot-core/migrations/0001_initial.sql`](../crates/lancelot-core/migrations/0001_initial.sql). The format is **not frozen** until the first real event is entered: until then this file is edited directly, the sample is regenerated, and files from earlier development builds don't open. From that first real event on, it is never edited again, and every change is a new migration, added to `MIGRATIONS` with `SCHEMA_VERSION` raised. [`fixtures/events/sample-v1.lancelot`](../fixtures/events/sample-v1.lancelot) proves it: a file with rows in every table, its bytes pinned by a hash. [`tests/sample_file.rs`](../crates/lancelot-core/tests/sample_file.rs) opens a copy with its figures written out, keeps working on it, and fails if a new file's schema differs from the migrated sample's. Every table is `STRICT`. `PRAGMA application_id` is `0x4C4E434C` (`LNCL`), and `PRAGMA user_version` is the schema version.
+The schema is [`crates/lancelot-core/migrations/0001_initial.sql`](../crates/lancelot-core/migrations/0001_initial.sql) and the numbered migrations after it (§6.3). The format is **not frozen** until the first real event is entered, so until then a file may also be edited in place, the sample regenerated, and files from earlier development builds stop opening. Payment methods came as migrations instead: version 2 (`0002_payment_methods.sql`) and version 3 (`0003_ticket_fees_estimate.sql`), so earlier files keep opening. From the first real event on, no released file is edited again, and every change is a new migration, added to `MIGRATIONS` with `SCHEMA_VERSION` raised. [`fixtures/events/sample-v1.lancelot`](../fixtures/events/sample-v1.lancelot) proves it: a version 1 file with rows in every table, its bytes pinned by a hash. [`tests/sample_file.rs`](../crates/lancelot-core/tests/sample_file.rs) migrates a copy, checks it against the figures written out, keeps working on it, and fails if a new file's schema differs from the migrated sample's. Every table is `STRICT`. `PRAGMA application_id` is `0x4C4E434C` (`LNCL`), and `PRAGMA user_version` is the schema version.
 
 Dates are ISO `YYYY-MM-DD` text, timestamps RFC 3339 UTC, enums their lower-case names, and amounts integer cents. Ids are never reused, so the change log stays unambiguous.
+
+**Payment methods.** `payment_method` and `payment_method_alias` hold them. `event` has `default_method_id` (set exactly while tickets are on), `shop_fixed`, `shop_fee_bp` and `planned_order_size` in hundredths of a ticket. `ticket_import_row.method_id` and `ticket_manual_sale.method_id` are required. A row is keyed by (import, order, tier) and the method is a property of it, not part of the key: a method is how an order was paid, not what was sold, so a changed method is no conflict. The method is required rather than nullable so that a sheet without a payment column can still have fees (on the default method), and so that fees, entries, refunds and planning have one path. A budget line that plans fees on ticket income stores amount 0 with `ticket_fees = 1`.
 
 **Why the person data is separate:** a person is an account of kind `person`, because that is how their net balance falls out of the ledger. The bank details live in `person`, so the `account` table stays uniform.
 
@@ -127,11 +129,13 @@ SQLite can neither check an aggregate in a CHECK constraint nor defer a trigger 
 
 ### 3.4 Generated data and other files
 
-**Ticket income** (R-TKT-6, R-TKT-7) is generated by the `Book` after every change: one `income` transaction per tier of the latest import (the one with the latest date) (`Tickets −gross`, `Ticket fees +fee` when there is one, the ticket account `+net`) and one per manual sale (`Tickets →` its destination). A refund is one more, of kind `refund`: `Ticket refunds +refund`, payer `−refund`, per cancellation (R-TKT-15). The income of a tier counts its cancelled tickets that left the sheet too. Each keeps its id while its tier, sale or cancellation exists, so attachments and links stay. `txn.origin` marks them; `save_txn` and `delete_txn` refuse them. The tickets are the source of truth and the rows only keep the file readable without Lancelot (R-NF-4): opening a file regenerates them and writes any difference with its change log entries, after the backup. Changed money is reported as a warning, changed wording is not. `read_book` keeps the result in memory only.
+**Ticket income** (R-TKT-6, R-TKT-7) is generated by the `Book` after every change: one `income` transaction per **payment method** of the latest import (the one with the latest date) (`Tickets −gross`, `Ticket fees +fees` when there are any, the method's account `+net`) and one per manual sale (`Tickets →` its destination, less its method's fee). Per method, because a fixed fee belongs to an order and an order can span tiers, so an entry per tier would have to split it. A refund is one more, of kind `refund`: `Ticket refunds +refund`, payer `−refund`, per cancellation (R-TKT-15); the payer defaults to the account of the order's method, or the sale's destination. The sold tickets of an order count its cancelled ones that left the sheet, with the method they were last paid with. Each entry keeps its id while its method, sale or cancellation exists, so attachments and links stay. `txn.origin` marks them; `save_txn` and `delete_txn` refuse them. The tickets are the source of truth and the rows only keep the file readable without Lancelot (R-NF-4): opening a file regenerates them and writes any difference with its change log entries, after the backup. Changed money is reported as a warning, changed wording is not. `read_book` keeps the result in memory only.
 
-**Reconciliation** (M10) has one row per account and date. Its amount on a net-movement account is the net movement. Closing counts and statements are compared through one function, `book_figure` in `ledger.rs`. Generated ticket income stands for money that came in over time but carries the date of the latest import, so on the ticket account that function leaves those lines out and takes the income of the sheets known by the date instead. On a net-movement account it leaves out opening counts. A count may be below zero only on a bank account.
+**Expected fee** (R-TKT-9, planning only). `fee_mix` takes each method's share and the tickets per order from what has sold, or from the planned values while nothing has; `expected_rate` turns a mix into a fixed part and a percentage (`FeeRate`): the shop fee, plus `share × fixed ÷ order size` (or `share × fixed` for a method charged per ticket) and `share × percentage` over the methods, each part rounded once. Break-even takes it off each tier's price, the budget estimate applies it to the ticket income lines, and the plugins get it as `ctx.expectedFee`. The forecast doesn't use it: the ticket categories follow what is booked.
 
-**Other event files** (R-EVT-3, R-ISO-4) are read with `store::read_book`: read-only, without the lock, and refused as `already_open` while another window holds them. It cannot migrate, so a second schema version must make it migrate a copy; a compile-time assert is the reminder. `Book::from_template` keeps the source's ids, which only mean something within a file; `Book::copy_from` gives what it adds new ones.
+**Reconciliation** (M10) has one row per account and date. Its amount on a net-movement account is the net movement. Closing counts and statements are compared through one function, `book_figure` in `ledger.rs`. Generated ticket income stands for money that came in over time but carries the date of the latest import, so on an account that a payment method's money arrives in, that function leaves those lines out and takes the income of the sheets known by the date instead. On a net-movement account it leaves out opening counts. A count may be below zero only on a bank account.
+
+**Other event files** (R-EVT-3, R-ISO-4) are read with `store::read_book`: read-only, without the lock, and refused as `already_open` while another window holds them. A file of an older version is migrated in a temporary copy, never in place. `Book::from_template` keeps the source's ids, which only mean something within a file; `Book::copy_from` gives what it adds new ones.
 
 ## 4. Core crate
 
@@ -226,7 +230,9 @@ Unit tests for every module, property tests with `proptest` for the money invari
 
 ### 6.3 Migrations
 
-Migrations are forward-only, numbered SQL files in `crates/lancelot-core/migrations/NNNN_name.sql`, embedded at compile time. On open, the store takes a backup and then runs each pending migration in its own transaction, which also sets `user_version`.
+Migrations are forward-only, numbered SQL files in `crates/lancelot-core/migrations/NNNN_name.sql`, embedded at compile time. On open, the store takes a backup and then runs each pending migration in its own transaction, which also sets `user_version`. Foreign keys are off while they run, so a table can be rebuilt, and are checked before each commit.
+
+`0002_payment_methods.sql` changes no figure. Every distinct tier fee becomes a method charged per ticket, with no fixed part and the old ticket account; manual sales, which had no fee, get a method without one; and the generated entries are merged per method, keeping the first one's id and everyone's attachments.
 
 ### 6.4 App settings
 
@@ -294,7 +300,7 @@ A plugin adds records, screens and proposals for one kind of group's workflow. H
 
 **Reading files.** `readTable(path, columns)` reads an `.ods`, `.xlsx` or `.csv` in native code and returns only those columns, with the file's name and hash and the numbers of rows holding a spreadsheet error. The header is the first row holding all the columns, so lines above it, as in a bank's export, don't matter. Number cells come in the app's number format and date cells as ISO, so `parseAmount` and `parseDate` read them, and both also read what a CSV holds when it is written the same way. A CSV written in another number format is refused or misread as a thousands separator would be, so a plugin reading one should show what it read before anything is saved. Paths come from `chooseFile` or a drop; a sandboxed loader has to replace them with handles, since a path lets a plugin name any file.
 
-**Ticket sources.** The core owns tiers, imports, conflicts, cancellations, manual sales and the income they generate, and doesn't know where tickets come from. It takes a `TicketBatch`: a source name, a hash and one tier and order per ticket, so personal data can't reach it (R-TKT-17). The order is left out on every ticket of a source without order IDs; the core keeps those tickets under one order with no name (`NO_ORDER`, the empty string, which a real order ID never is), so conflicts are found per tier with the same code and no change to the schema. All imports of an event are of one kind, and `ctx.ticketOrderIds` tells a plugin which. Reading is the plugin's. `ticket-sheet` chooses the file, keeps its column names and whether rows have an order ID as a `setup` record, and reads those columns through `readTable`, listing the rows it can't use. `ticket-api` builds its batch from a data source's rows instead. With both plugins off, imports already made keep counting and manual sales still work.
+**Ticket sources.** The core owns tiers, imports, conflicts, cancellations, manual sales and the income they generate, and doesn't know where tickets come from. It takes a `TicketBatch`: a source name, a hash and one tier, order and payment value per ticket, so personal data can't reach it (R-TKT-17). The core resolves the payment value to a method, an absent or empty one to the default, so both plugins behave the same. The order is left out on every ticket of a source without order IDs; the core keeps those tickets under one order with no name (`NO_ORDER`, the empty string, which a real order ID never is), so conflicts are found per tier with the same code and no change to the schema. All imports of an event are of one kind, and `ctx.ticketOrderIds` tells a plugin which. Reading is the plugin's. `ticket-sheet` chooses the file, keeps its column names and whether rows have an order ID as a `setup` record, and reads those columns through `readTable`, listing the rows it can't use. `ticket-api` builds its batch from a data source's rows instead. With both plugins off, imports already made keep counting and manual sales still work. Fees belong to payment methods, not tiers, and plugins don't see which order paid how: for planning, `ctx.expectedFee` gives the fee expected on a ticket still to sell, which the what-if plugin takes off each ticket it adds, and `ctx.feeMix` with `ctx.feeRate` let it try other shares of the payment methods and tickets per order.
 
 **Showing what is a plugin.** The app draws `PluginFrame`, a card, around a plugin's content, with its name and a "Plugin" tag, so a plugin can't leave it out. Its own panels sit outside the frame.
 

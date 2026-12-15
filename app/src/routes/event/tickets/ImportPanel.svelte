@@ -1,12 +1,15 @@
 <script lang="ts">
 	// Reviewing tickets a plugin read (R-TKT-3 to R-TKT-5): what they were read from and its hash,
-	// the account the money arrives in, the day the counts stand for, tier names to map and what
-	// changes per tier since the last import. Import stays blocked while a tier name matches no tier.
+	// the account the money of each payment method arrives in, the day the counts stand for, tier
+	// names to map and what changes per tier since the last import, the tickets per payment method
+	// and how many the sheet named none for. Import stays blocked while a tier or payment method
+	// matches nothing, or an order was paid two ways; an unknown one is mapped or made new here.
 	// Without tickets to review, the earlier imports and their dates.
 	import { untrack } from 'svelte';
 	import { api, ApiError } from '#lib/api/index.ts';
 	import type { ImportDeletion } from '#lib/api/generated/ImportDeletion.ts';
 	import type { ImportPreview } from '#lib/api/generated/ImportPreview.ts';
+	import type { MethodFigures } from '#lib/api/generated/MethodFigures.ts';
 	import type { TicketBatch } from '#lib/api/generated/TicketBatch.ts';
 	import type { TierId } from '#lib/api/generated/TierId.ts';
 	import { tierColor } from '#lib/colors.ts';
@@ -19,24 +22,37 @@
 	import { boxOpen } from '#lib/motion/effects.ts';
 	import { level } from '#lib/motion/mode.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
+	import { methodDraft } from '#lib/tickets.ts';
 
 	let {
 		batch,
 		onclose,
-		onnewtier
+		onnewtier,
+		onnewmethod
 	}: {
 		/** The tickets to review; null for the list of imports. */
 		batch: TicketBatch | null;
 		onclose: () => void;
 		/** "New tier" for an unknown name; the panel comes back with the same tickets. */
 		onnewtier: (name: string, batch: TicketBatch) => void;
+		/** "New payment method" for an unknown payment value; the panel comes back the same way. */
+		onnewmethod: (name: string, batch: TicketBatch) => void;
 	} = $props();
 
 	const snapshot = $derived(session.event!.snapshot);
 	const format = $derived(session.format);
 	const tiers = $derived(snapshot.tickets.tiers);
 	const imports = $derived(snapshot.tickets.imports);
-	const ticketAccount = $derived(snapshot.ticketSettings.account);
+	const methods = $derived(snapshot.tickets.methods);
+	// The methods these tickets are paid with; the default one until the preview says.
+	const used = $derived(
+		methods.filter((m) =>
+			preview
+				? preview.methods.some((c) => c.method === m.id && c.count > 0)
+				: m.id === snapshot.ticketSettings.defaultMethod
+		)
+	);
+	const noAccount = $derived(used.some((m) => m.account === null));
 	const assets = $derived(
 		snapshot.accounts.filter((a) => a.kind === 'asset').map((a) => ({ value: a.id, label: a.name }))
 	);
@@ -70,10 +86,15 @@
 		}
 	}
 
-	async function setAccount(account: number) {
+	async function setAccount(method: MethodFigures, account: number) {
 		error = null;
 		try {
-			await session.change(() => api.setTicketAccount(account === 0 ? null : account));
+			await session.change(() =>
+				api.updatePaymentMethod(method.id, {
+					...methodDraft(method),
+					account: account === 0 ? null : account
+				})
+			);
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			error = e.message;
@@ -89,7 +110,6 @@
 				api.updateTier(tier.id, {
 					name: tier.name,
 					price: tier.price,
-					feeBp: tier.feeBp,
 					quota: tier.quota,
 					aliases: [...tier.aliases, name]
 				})
@@ -102,12 +122,45 @@
 		await read();
 	}
 
+	async function mapMethodTo(name: string, id: number) {
+		const method = methods.find((m) => m.id === id);
+		if (!method) return;
+		error = null;
+		try {
+			await session.change(() =>
+				api.updatePaymentMethod(method.id, {
+					...methodDraft(method),
+					aliases: [...method.aliases, name]
+				})
+			);
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			error = e.message;
+			return;
+		}
+		await read();
+	}
+
+	// Tickets per method, in the order of the methods, when there is a choice to see.
+	const perMethod = $derived(
+		preview && methods.length > 1
+			? methods.flatMap((m) => {
+					const count = preview!.methods.find((c) => c.method === m.id)?.count ?? 0;
+					return count ? [{ method: m, count }] : [];
+				})
+			: []
+	);
+
 	/** Tier names to map, or tickets of the other kind than the event's imports. */
-	const blocked = (p: ImportPreview) => p.unknown.length > 0 || p.orderIdsDiffer;
+	const blocked = (p: ImportPreview) =>
+		p.unknown.length > 0 ||
+		p.unknownMethods.length > 0 ||
+		p.mixedMethods.length > 0 ||
+		p.orderIdsDiffer;
 
 	async function doImport() {
 		await datesRead();
-		if (!batch || !preview || blocked(preview) || !date || ticketAccount === null) return;
+		if (!batch || !preview || blocked(preview) || !date || noAccount) return;
 		error = null;
 		try {
 			await session.change(() => api.importTickets(batch, date!));
@@ -180,14 +233,16 @@
 		</div>
 
 		<fieldset disabled={session.closed}>
-			<Select
-				label="Money arrives in"
-				value={ticketAccount ?? 0}
-				options={ticketAccount === null
-					? [{ value: 0, label: 'Choose an account' }, ...assets]
-					: assets}
-				onchange={setAccount}
-			/>
+			{#each used as m (m.id)}
+				<Select
+					label={methods.length > 1 ? `${m.name}: money arrives in` : 'Money arrives in'}
+					value={m.account ?? 0}
+					options={m.account === null
+						? [{ value: 0, label: 'Choose an account' }, ...assets]
+						: assets}
+					onchange={(account) => setAccount(m, account)}
+				/>
+			{/each}
 
 			<div class="date">
 				<DateField
@@ -219,6 +274,48 @@
 					<span
 						>The event's imports {snapshot.tickets.orderIds ? 'have them' : 'have none'}, and every
 						import has to be the same. Delete the imports to switch.</span
+					>
+				</div>
+			{/if}
+			{#each preview.unknownMethods as u (u.name)}
+				<div
+					class="unknown"
+					transition:boxOpen|global={{ level: previews > 1 ? level('A7') : 'off' }}
+				>
+					<div class="top">
+						<span class="name"><Icon name="warn" size={14} />Paid with „{u.name}“</span>
+						<span class="meta">{u.rows} {u.rows === 1 ? 'ticket' : 'tickets'}</span>
+					</div>
+					<div class="map">
+						<select
+							aria-label="Payment method it names"
+							disabled={session.closed}
+							onchange={(e) => mapMethodTo(u.name, Number(e.currentTarget.value))}
+						>
+							<option value="" selected disabled>Another name of…</option>
+							{#each methods as m (m.id)}
+								<option value={m.id}>{m.name}</option>
+							{/each}
+						</select>
+						<Button
+							size="sm"
+							icon="plus"
+							disabled={session.closed}
+							onclick={() => onnewmethod(u.name, batch)}>New method</Button
+						>
+					</div>
+				</div>
+			{/each}
+			{#if preview.mixedMethods.length}
+				<div
+					class="problems"
+					role="alert"
+					transition:boxOpen|global={{ level: previews > 1 ? level('A7') : 'off' }}
+				>
+					<strong>Paid two ways</strong>
+					<span
+						>{preview.mixedMethods.join(', ')}: every ticket of an order, or of a tier in a sheet
+						without order IDs, has to be paid the same way.</span
 					>
 				</div>
 			{/if}
@@ -257,6 +354,21 @@
 					Dated before the latest import: it only adds to the sales over time, and the income stays
 					as it is.
 				</p>
+			{/if}
+
+			{#if perMethod.length || preview.defaulted}
+				<div class="paid" aria-label="Paid with">
+					{#each perMethod as { method, count } (method.id)}
+						<span><strong>{method.name}</strong> {count}</span>
+					{/each}
+					{#if preview.defaulted && preview.defaulted < preview.tickets}
+						<span class="meta"
+							>{preview.defaulted}
+							{preview.defaulted === 1 ? 'ticket names' : 'tickets name'} no payment method: paid the
+							default way</span
+						>
+					{/if}
+				</div>
 			{/if}
 
 			<div class="changes">
@@ -359,13 +471,21 @@
 			<Button
 				kind="primary"
 				shortcut="⌘↵"
-				disabled={!preview || blocked(preview) || !date || ticketAccount === null}
+				disabled={!preview || blocked(preview) || !date || noAccount}
 				onclick={doImport}>Import</Button
 			>
-			{#if preview?.unknown.length}
+			{#if preview?.unknown.length || preview?.unknownMethods.length}
 				<span class="todo"
-					>{preview.unknown.length}
-					{preview.unknown.length === 1 ? 'tier' : 'tiers'} to map</span
+					>{[
+						preview.unknown.length
+							? `${preview.unknown.length} ${preview.unknown.length === 1 ? 'tier' : 'tiers'}`
+							: null,
+						preview.unknownMethods.length
+							? `${preview.unknownMethods.length} payment ${preview.unknownMethods.length === 1 ? 'method' : 'methods'}`
+							: null
+					]
+						.filter(Boolean)
+						.join(' and ')} to map</span
 				>
 			{/if}
 		{/if}
@@ -440,6 +560,17 @@
 	.changes {
 		display: flex;
 		flex-direction: column;
+	}
+
+	.paid {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px var(--spacing-3);
+		font-size: 13px;
+	}
+
+	.paid strong {
+		font-weight: 600;
 	}
 
 	.changes .row {

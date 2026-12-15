@@ -58,6 +58,7 @@ No real event has been run in the app yet. That is the next test on the roadmap:
 
 - Budget lines as an amount, as count × unit price, or as a price per assumption (`Guests × 4,00 €`), each of which can be marked complete (R-BUD-1).
 - Assumptions such as `Guests 250` or `Days 3`, edited in place above the table. A line can cost a price per assumption, `Guests × 4,00 €` or `Guests × Days × 4,50 €`, and a count can be multiplied by them too, `2 × Guests × 4,50 €`, so changing one changes every line that scales with it. The table shows each such line's formula, the line's panel previews the total as it is made up, and an assumption can only be deleted while no line uses it (R-BUD-6).
+- Fees on ticket income: a line on the Ticket fees category whose estimate is the expected fee on the tickets the ticket income lines plan for. The page offers it while ticket income is planned without it (R-BUD-1).
 - Plan against actual per line, category and cost centre, and in total, with what isn't budgeted (R-BUD-3).
 - A cautious forecast of the result, on the Budget page and the Overview (R-BUD-4).
 - How far the forecast is from the plan, and the three lines furthest from it, each opening the line.
@@ -68,16 +69,19 @@ No real event has been run in the app yet. That is the next test on the roadmap:
 
 Optional per event, and switched off in Settings while the event has no tiers (R-TKT-19).
 
-- Tiers with a price, fee, quota and aliases (R-TKT-1, R-TKT-2, R-TKT-10).
-- Income per tier generated from the imported tickets, read-only in the ledger, with fees as their own line (R-TKT-6).
-- Every import goes through a review that shows what changed. A tier it doesn't know blocks the import until it is mapped (R-TKT-4, R-TKT-5).
+- Tiers with a price, quota and aliases (R-TKT-1, R-TKT-2).
+- Payment methods with a fixed and a percentage fee, charged per order or per ticket, the account their money arrives in and the names the sheet uses for them. One is the default, for tickets the sheet names none for. The list shows what each has cost so far and its rate at the tiers' average price (R-TKT-10, R-TKT-20).
+- A shop fee per ticket from the sheet, on top of the payment fee, 0 by default (R-TKT-20).
+- Income per payment method generated from the imported tickets, read-only in the ledger, with fees as their own line (R-TKT-6).
+- Every import goes through a review that shows what changed. A tier or payment value it doesn't know blocks the import until it is mapped, and so does an order paid two ways (R-TKT-4, R-TKT-5).
 - Each import is kept with its date, which can be changed. An import can be deleted, with a preview of what that changes (R-TKT-8).
-- Manual sales for tickets sold outside the regular channels (R-TKT-7).
+- Manual sales for tickets sold outside the regular channels, each with its payment method and that fee (R-TKT-7).
 - Sheets with or without order IDs. Without them, conflicts are found per tier, and an event's imports all have them or none do (R-TKT-3, R-TKT-12).
 - A removed ticket becomes a conflict, grouped by order, with a badge in the navigation. It is resolved as a refund of 0–100 %, a match to a cancellation, or a correction, wholly or in part (R-TKT-12, R-TKT-13, R-TKT-16).
 - Manual cancellations on an order or a manual sale, and a choice of who pays the refund (R-TKT-14, R-TKT-15).
 - A sales chart over the imports, by places or net income, against the quota (R-TKT-8).
 - Break-even: the amount missing and about how many tickets close it, overall and per tier, with the places left (R-TKT-9).
+- An expected fee per ticket, from how tickets sold so far were paid, or from each payment method's planned share and the planned tickets per order before anything sold. The tier form shows it with the net per ticket and the fee per method, and break-even takes it off each price (R-TKT-9).
 - Income typed into the Tickets category by hand shows as its own line, counted in Ticket income and leading to the category in the ledger. It adds no tickets to the tiers.
 
 ## Cost centres
@@ -100,11 +104,11 @@ Built-in features switched per event in Settings. Each shows in a marked frame, 
 - An invoice check, which leaves out the deposit category, and Book invoice, which opens the normal expense form filled in (R-DRK-2, R-DRK-8).
 - Pull logged counts from the cost centre's own data source, one per cost centre, reviewing the changes first. A name that matches no product must be mapped once and is then remembered (R-DRK-6). Not yet tried with a real provider.
 
-**Ticket sheet** imports `.ods`, `.xlsx` or `.csv`. It reads only the columns you name, even with other lines above them, and the rest of the file is never stored (R-TKT-3, R-TKT-17).
+**Ticket sheet** imports `.ods`, `.xlsx` or `.csv`. It reads only the columns you name, even with other lines above them, and the rest of the file is never stored (R-TKT-3, R-TKT-17). An optional payment column names each ticket's payment method; left unset, or empty in a row, the ticket is paid the default way.
 
-**Ticket API** pulls tickets from a data source into the same review, with order IDs or, with the Order field left blank, without (R-TKT-3). Not yet tried with a real provider.
+**Ticket API** pulls tickets from a data source into the same review, with order IDs or, with the Order field left blank, without (R-TKT-3). An optional Payment field names each ticket's payment method. Not yet tried with a real provider.
 
-**What if** tries ideas against the forecast on the Budget page, or against the plan while nothing is booked or sold yet, with ticket income as budgeted. Folded, it shows the result they lead to; opened, a bridge shows how the forecast becomes that result, ticket by ticket, price, income and expenses, against a line at zero. Each tier is a row of its places, where a click on a free one sells up to it and steppers change the count and the price of the tickets still to sell; each assumption is a slider, with the lines that scale with it below and their unit prices, which step or open to be typed; each category is a bar on one shared scale, dragged to a new figure or typed, which can't go below what is booked. Every change shows as a chip that undoes it alone. Nothing is saved, and nothing it shows reaches the ledger.
+**What if** tries ideas against the forecast on the Budget page, or against the plan while nothing is booked or sold yet, with ticket income as budgeted. Folded, it shows the result they lead to; opened, a bridge shows how the forecast becomes that result, ticket by ticket, price, income and expenses, against a line at zero. Each tier is a row of its places, where a click on a free one sells up to it and steppers change the count and the price of the tickets still to sell; each assumption is a slider, with the lines that scale with it below and their unit prices, which step or open to be typed; each category is a bar on one shared scale, dragged to a new figure or typed, which can't go below what is booked; the payment methods' shares and the tickets per order are sliders where they change the fee, with what that saves or costs as its own bar. Every change shows as a chip that undoes it alone. Nothing is saved, and nothing it shows reaches the ledger.
 
 **Cash box count** adds up notes and coins under both amounts when counting a cash account, and fills in the amount. The pieces are kept when the count is saved, and say so if the amount is changed afterwards. The notes and coins follow the event's currency (EUR, USD, GBP or CHF) and are shown apart; a group can also add custom denominations for packed money, such as a roll of coins, which sit apart from them and which a template copies.
 

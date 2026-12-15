@@ -18,7 +18,7 @@
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount, todayISO } from '#lib/format.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { feeInput, orderName, parseCount, parseFee } from '#lib/tickets.ts';
+	import { feeInput, orderName, orderPayer, parseCount, parseFee } from '#lib/tickets.ts';
 	import { ticketShare } from '#lib/tickets.svelte.ts';
 
 	let {
@@ -39,7 +39,6 @@
 	// Without order IDs, a sheet ticket is named by its tier alone.
 	const noOrderIds = $derived(tickets.orderIds === false);
 	const correction = $derived(!!current && current.terms === null);
-	const ticketAccount = $derived(snapshot.ticketSettings.account ?? 0);
 	const tierName = (t: TierId) => tiers.find((x) => x.id === t)?.name ?? '';
 	const accountName = (a: AccountId) => snapshot.accounts.find((x) => x.id === a)?.name ?? '';
 	const saleLabel = (s: (typeof sales)[number]) =>
@@ -72,7 +71,7 @@
 		count = current ? String(current.count) : '1';
 		percent = feeInput(terms?.refundBp ?? 10_000, format);
 		date = terms?.date ?? tickets.imports.at(-1)?.date ?? todayISO();
-		payer = current?.payer ?? ticketAccount;
+		payer = current?.payer ?? orderPayer(snapshot, order?.trim() ?? '', tier) ?? 0;
 		note = current?.note ?? null;
 	});
 	const values = () =>
@@ -81,11 +80,17 @@
 
 	const chosenSale = $derived(source === 'sale' ? sales.find((s) => s.id === sale) : undefined);
 	const tierId = $derived(chosenSale?.tier ?? tier);
+	// An order's money arrived in the account of the method it was paid with: the latest sheet
+	// with it says which. An order no sheet has yet falls back to the default method's.
+	const orderAccount = $derived(
+		orderPayer(snapshot, noOrderIds ? '' : (order?.trim() ?? ''), tier) ?? 0
+	);
 	// Whoever received the money, unless another payer is chosen (R-TKT-15).
-	const receiver = $derived(chosenSale?.destination ?? ticketAccount);
-	// A sale's destination pays by default: picking a new sale follows it.
+	const receiver = $derived(chosenSale?.destination ?? orderAccount);
+	// Until another payer is picked, a new cancellation's follows the order or sale chosen.
+	let payerPicked = false;
 	$effect(() => {
-		if (!current && chosenSale) payer = chosenSale.destination;
+		if (!current && !payerPicked) payer = receiver;
 	});
 
 	const n = $derived(parseCount(count));
@@ -245,7 +250,12 @@
 				<span class="meta">Refund</span>
 				<strong>{formatAmount(-(refund ?? 0), format)}</strong>
 			</div>
-			<Select label="From" value={payer} options={payers} onchange={(v) => (payer = v)} />
+			<Select
+				label="From"
+				value={payer}
+				options={payers}
+				onchange={(v) => ((payer = v), (payerPicked = true))}
+			/>
 			<TextField
 				label="Note"
 				value={note}

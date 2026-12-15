@@ -16,14 +16,17 @@ use ts_rs::TS;
 
 use crate::error::DomainError;
 use crate::model::{
-    AccountId, CancellationId, ImportId, ManualSaleId, OpenItem, Origin, TierId, TxnId,
+    AccountId, CancellationId, ImportId, ManualSaleId, MethodId, OpenItem, Origin, TierId, TxnId,
 };
-use crate::money::{BP_FULL, Cents, MoneyError, percent_bp, try_sum};
+use crate::money::{Cents, MoneyError, percent_bp, try_sum};
+use crate::payments::{
+    FeeMix, FeeRate, Payment, PaymentMethod, ShopFee, Sold, expected_rate, fee_mix, payment_fees,
+};
 use crate::sales::{SalesPoint, sales_over_time};
 
 /// Every ticket sold at one moment, from wherever it was read: what a ticket source hands in to
-/// be imported (R-TKT-3). The core doesn't know where it came from. Only the order and the tier are
-/// here, so personal data can't reach the event (R-TKT-17).
+/// be imported (R-TKT-3). The core doesn't know where it came from. Only the order, the tier and
+/// how it was paid are here, so personal data can't reach the event (R-TKT-17).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct TicketBatch {
@@ -43,6 +46,11 @@ pub struct BatchTicket {
     /// an event's imports either all have them or none do.
     #[serde(default)]
     pub order: Option<String>,
+    /// How it was paid, as the source writes it. Left out or empty, the event's default payment
+    /// method.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub method: Option<String>,
 }
 
 /// The order every ticket of a source without order IDs is kept under: one per tier, with no
@@ -56,16 +64,21 @@ impl TicketBatch {
     }
 }
 
-/// Whether the event sells tickets at all, and where the sheet's money arrives.
+/// Whether the event sells tickets at all, and how they are paid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, Deserialize)]
 #[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct TicketSettings {
     pub enabled: bool,
-    /// An asset account. Needed only to import.
-    pub account: Option<AccountId>,
+    /// The payment method of tickets the source gives none for. Set exactly while tickets are on.
+    pub default_method: Option<MethodId>,
+    /// What the ticket shop keeps of every ticket from the sheet.
+    pub shop_fee: ShopFee,
+    /// Planned tickets per order, in hundredths: `150` is 1,5. Planning only (R-BUD-5).
+    pub planned_order_size: u32,
 }
 
-/// A kind of ticket with its price (R-TKT-1).
+/// A kind of ticket with its price (R-TKT-1). Its fees depend on how it is paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, Deserialize)]
 #[ts(export)]
 pub struct Tier {
@@ -82,19 +95,9 @@ pub struct TierDraft {
     pub name: String,
     /// The gross price of one ticket.
     pub price: Cents,
-    /// The platform's fee in basis points: `250` is 2,5 % (R-TKT-10).
-    pub fee_bp: u32,
     pub quota: Option<u32>,
     /// Other names the sheet uses for this tier (R-TKT-2). The tier's own name always matches.
     pub aliases: Vec<String>,
-}
-
-/// What a number of tickets of a tier come to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TicketMoney {
-    pub gross: Cents,
-    pub fees: Cents,
-    pub net: Cents,
 }
 
 /// A percentage of `count` tickets and what remains of their price: a fee or a refund.
@@ -105,8 +108,8 @@ pub struct TicketShare {
     pub rest: Cents,
 }
 
-/// The one rule for a fee or refund (R-COR-6): rounded half-up to the cent on each ticket
-/// (R-TKT-10, R-TKT-15). The forms preview it through a command.
+/// The one rule for a refund (R-COR-6): rounded half-up to the cent on each ticket (R-TKT-15).
+/// The forms preview it through a command.
 pub fn ticket_share(price: Cents, bp: u32, count: u32) -> Result<TicketShare, MoneyError> {
     let count = i64::from(count);
     let part = percent_bp(price, bp)?.checked_mul(count)?;
@@ -117,14 +120,9 @@ pub fn ticket_share(price: Cents, bp: u32, count: u32) -> Result<TicketShare, Mo
 }
 
 impl Tier {
-    /// The money of `count` tickets. Every figure and generated entry of a ticket comes from here.
-    pub fn money(&self, count: u32) -> Result<TicketMoney, MoneyError> {
-        let share = ticket_share(self.draft.price, self.draft.fee_bp, count)?;
-        Ok(TicketMoney {
-            gross: self.draft.price.checked_mul(i64::from(count))?,
-            fees: share.part,
-            net: share.rest,
-        })
+    /// What `count` tickets cost, before fees and refunds.
+    pub fn gross(&self, count: u32) -> Result<Cents, MoneyError> {
+        self.draft.price.checked_mul(i64::from(count))
     }
 
     /// The refund on `count` tickets.
@@ -160,7 +158,7 @@ pub struct TicketImport {
     /// The day the counts stand for, the import day unless changed (R-TKT-8).
     #[ts(type = "string")]
     pub date: Date,
-    /// Tickets per order and tier, sorted. Order IDs are the only buyer data kept (R-TKT-18);
+    /// Tickets per order and tier with how they were paid, sorted by order and tier. Order IDs are the only buyer data kept (R-TKT-18);
     /// they stay out of the change log, and the snapshot only has those of conflicts and
     /// cancellations.
     #[serde(skip)]
@@ -172,6 +170,8 @@ pub struct TicketImport {
 pub struct OrderCount {
     pub order: String,
     pub tier: TierId,
+    /// With order IDs, every tier of an order has the same method.
+    pub method: MethodId,
     pub count: u32,
 }
 
@@ -179,6 +179,15 @@ impl TicketImport {
     /// Whether its tickets have order IDs. `None` without tickets.
     pub fn order_ids(&self) -> Option<bool> {
         self.orders.first().map(|o| o.order != NO_ORDER)
+    }
+
+    /// Tickets per payment method.
+    pub fn method_counts(&self) -> BTreeMap<MethodId, u32> {
+        let mut out = BTreeMap::new();
+        for o in &self.orders {
+            *out.entry(o.method).or_insert(0) += o.count;
+        }
+        out
     }
 
     /// Tickets per tier.
@@ -205,6 +214,8 @@ pub struct ManualSale {
 pub struct ManualSaleDraft {
     pub tier: TierId,
     pub count: u32,
+    /// How it was paid: its fee. The money still goes to `destination`.
+    pub method: MethodId,
     /// The account or person who received the money.
     pub destination: AccountId,
     #[ts(type = "string")]
@@ -241,8 +252,8 @@ pub struct RefundTerms {
     pub refund_bp: u32,
     #[ts(type = "string")]
     pub date: Date,
-    /// Who pays. `None`: whoever received the money, the ticket account for the sheet and the
-    /// destination of a manual sale (R-TKT-15).
+    /// Who pays. `None`: whoever received the money, the account of the order's payment method
+    /// for the sheet and the destination of a manual sale (R-TKT-15).
     pub payer: Option<AccountId>,
 }
 
@@ -293,37 +304,95 @@ pub enum Resolution {
     Correction { count: u32, note: Option<String> },
 }
 
-/// Tickets per (order ID, tier) from a batch, and the tier names that match no tier.
+/// Tickets per (order ID, tier) from a batch, with what does not fit.
 pub(crate) struct Orders {
     pub orders: Vec<OrderCount>,
     /// Unknown tier names as first spelled in the batch, with their number of tickets.
     pub unknown: Vec<UnknownTier>,
+    /// Unknown payment methods, the same way.
+    pub unknown_methods: Vec<UnknownTier>,
+    /// Orders whose tickets were paid in more than one way. Without order IDs: the tiers'
+    /// sheet orders ([`NO_ORDER`]), whose tickets must all be paid the same way.
+    pub mixed: Vec<String>,
+    /// Tickets with no payment method, which get the default.
+    pub defaulted: u32,
 }
 
-pub(crate) fn orders(batch: &TicketBatch, tiers: &BTreeMap<TierId, Tier>) -> Orders {
-    let mut counts: BTreeMap<(String, TierId), u32> = BTreeMap::new();
-    let mut unknown: Vec<UnknownTier> = Vec::new();
+fn count_unknown(unknown: &mut Vec<UnknownTier>, name: &str) {
+    match unknown.iter_mut().find(|u| same_name(&u.name, name)) {
+        Some(u) => u.rows += 1,
+        None => unknown.push(UnknownTier {
+            name: name.to_owned(),
+            rows: 1,
+        }),
+    }
+}
+
+pub(crate) fn orders(
+    batch: &TicketBatch,
+    tiers: &BTreeMap<TierId, Tier>,
+    methods: &BTreeMap<MethodId, PaymentMethod>,
+    default_method: Option<MethodId>,
+) -> Orders {
+    let mut counts: BTreeMap<(String, TierId), (BTreeSet<MethodId>, u32)> = BTreeMap::new();
+    let mut unknown = Vec::new();
+    let mut unknown_methods = Vec::new();
+    let mut defaulted = 0;
     for row in &batch.tickets {
-        match tiers.values().find(|t| t.matches(&row.tier)) {
-            Some(t) => {
-                let order = row.order.clone().unwrap_or_else(|| NO_ORDER.to_owned());
-                *counts.entry((order, t.id)).or_insert(0) += 1;
-            }
-            None => match unknown.iter_mut().find(|u| same_name(&u.name, &row.tier)) {
-                Some(u) => u.rows += 1,
-                None => unknown.push(UnknownTier {
-                    name: row.tier.clone(),
-                    rows: 1,
-                }),
+        let named = row
+            .method
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
+        let method = match named {
+            Some(name) => match methods.values().find(|m| m.matches(name)) {
+                Some(m) => Some(m.id),
+                None => {
+                    count_unknown(&mut unknown_methods, name);
+                    None
+                }
             },
+            None => {
+                defaulted += 1;
+                default_method
+            }
+        };
+        let Some(t) = tiers.values().find(|t| t.matches(&row.tier)) else {
+            count_unknown(&mut unknown, &row.tier);
+            continue;
+        };
+        let Some(method) = method else { continue };
+        let order = row.order.clone().unwrap_or_else(|| NO_ORDER.to_owned());
+        let entry = counts.entry((order, t.id)).or_default();
+        entry.0.insert(method);
+        entry.1 += 1;
+    }
+    let mut by_order: BTreeMap<&str, BTreeSet<MethodId>> = BTreeMap::new();
+    for ((order, _), (methods, _)) in &counts {
+        // Without order IDs each tier is an order of its own, so only a tier can mix methods.
+        if order != NO_ORDER || methods.len() > 1 {
+            by_order.entry(order).or_default().extend(methods);
         }
     }
+    let mixed = by_order
+        .into_iter()
+        .filter(|(_, m)| m.len() > 1)
+        .map(|(order, _)| order.to_owned())
+        .collect();
     Orders {
         orders: counts
             .into_iter()
-            .map(|((order, tier), count)| OrderCount { order, tier, count })
+            .map(|((order, tier), (methods, count))| OrderCount {
+                order,
+                tier,
+                method: methods.first().copied().unwrap_or(MethodId(0)),
+                count,
+            })
             .collect(),
         unknown,
+        unknown_methods,
+        mixed,
+        defaulted,
     }
 }
 
@@ -345,6 +414,15 @@ pub struct ImportPreview {
     pub tickets: u32,
     /// Tier names that match no tier or alias. They block the import until mapped.
     pub unknown: Vec<UnknownTier>,
+    /// Payment methods that match no method or alias. They block the import until mapped.
+    pub unknown_methods: Vec<UnknownTier>,
+    /// Orders with tickets paid in more than one way; without order IDs, [`NO_ORDER`] for a tier
+    /// paid in more than one way. They block the import.
+    pub mixed_methods: Vec<String>,
+    /// Tickets per payment method, in method order.
+    pub methods: Vec<MethodCount>,
+    /// Tickets without a payment method, counted with the default one.
+    pub defaulted: u32,
     /// The event's other imports have order IDs and this one has none, or the other way round.
     /// It blocks the import.
     pub order_ids_differ: bool,
@@ -371,6 +449,14 @@ pub struct ImportDeletion {
     pub receipts_lost: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct MethodCount {
+    pub method: MethodId,
+    pub count: u32,
+}
+
+/// A name in the sheet that matches nothing, a tier or a payment method, with its tickets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct UnknownTier {
@@ -401,10 +487,22 @@ pub struct OrderChange {
 pub(crate) fn preview(
     batch: &TicketBatch,
     tiers: &BTreeMap<TierId, Tier>,
+    methods: &BTreeMap<MethodId, PaymentMethod>,
+    default_method: Option<MethodId>,
     previous: Option<&TicketImport>,
     current: bool,
 ) -> ImportPreview {
-    let Orders { orders, unknown } = orders(batch, tiers);
+    let Orders {
+        orders,
+        unknown,
+        unknown_methods,
+        mixed,
+        defaulted,
+    } = orders(batch, tiers, methods, default_method);
+    let mut per_method: BTreeMap<MethodId, u32> = BTreeMap::new();
+    for o in &orders {
+        *per_method.entry(o.method).or_insert(0) += o.count;
+    }
     let key = |o: &OrderCount| (o.order.clone(), o.tier);
     let before: BTreeMap<_, u32> = previous
         .map(|p| p.orders.iter().map(|o| (key(o), o.count)).collect())
@@ -448,6 +546,13 @@ pub(crate) fn preview(
         current,
         tickets: orders.iter().map(|o| o.count).sum(),
         unknown,
+        unknown_methods,
+        mixed_methods: mixed,
+        methods: per_method
+            .into_iter()
+            .map(|(method, count)| MethodCount { method, count })
+            .collect(),
+        defaulted,
         order_ids_differ: false,
         tiers: changes.into_values().collect(),
         removed,
@@ -455,7 +560,7 @@ pub(crate) fn preview(
     }
 }
 
-/// Checks a tier against the others: a name, a price, a fee below the price, a positive quota,
+/// Checks a tier against the others: a name, a price, a positive quota,
 /// and names and aliases that no other tier uses. Aliases are trimmed and deduplicated.
 pub(crate) fn clean_tier(
     d: TierDraft,
@@ -472,10 +577,6 @@ pub(crate) fn clean_tier(
         return Err(DomainError::NegativeAmount {
             field: "price".into(),
         });
-    }
-    let fee = percent_bp(d.price, d.fee_bp)?;
-    if d.fee_bp >= BP_FULL || (d.price.is_positive() && fee >= d.price) {
-        return Err(DomainError::FeeTooHigh);
     }
     if d.quota == Some(0) {
         return Err(DomainError::NonPositiveAmount {
@@ -540,6 +641,8 @@ pub(crate) struct Reckoning {
     pub gone: BTreeMap<CancellationId, u32>,
     /// Cancelled tickets no longer in the sheet per tier: still sold (R-TKT-15).
     pub cancelled: BTreeMap<TierId, u32>,
+    /// The same per order and tier, for their fees.
+    pub cancelled_orders: BTreeMap<(String, TierId), u32>,
     /// Sold tickets per tier whose place is free again: every cancelled one, whether it left the
     /// sheet or not and whatever the refund. Corrections were never sold.
     pub freed: BTreeMap<TierId, u32>,
@@ -584,6 +687,7 @@ pub(crate) fn reckon(
         seen.iter().map(|(key, s)| (*key, s.1)).collect();
     let mut gone = BTreeMap::new();
     let mut cancelled: BTreeMap<TierId, u32> = BTreeMap::new();
+    let mut cancelled_orders: BTreeMap<(String, TierId), u32> = BTreeMap::new();
     let mut freed: BTreeMap<TierId, u32> = BTreeMap::new();
     for c in cancellations.values() {
         let mut count = 0;
@@ -596,6 +700,9 @@ pub(crate) fn reckon(
         gone.insert(c.id, count);
         if c.terms.is_some() && count > 0 {
             *cancelled.entry(c.tier).or_insert(0) += count;
+            if let Some(order) = &c.order {
+                *cancelled_orders.entry((order.clone(), c.tier)).or_insert(0) += count;
+            }
         }
         if c.terms.is_some_and(|t| until.is_none_or(|d| t.date <= d)) {
             // Tickets it holds in the sheet, unless the order no longer has them. On a manual
@@ -625,6 +732,7 @@ pub(crate) fn reckon(
         unresolved,
         gone,
         cancelled,
+        cancelled_orders,
         freed,
     }
 }
@@ -666,6 +774,9 @@ pub struct RemovedTickets {
     pub since: ImportId,
     /// Cancellations recorded earlier for this order and tier (R-TKT-14).
     pub matches: Vec<ConflictMatch>,
+    /// Who pays a refund unless another payer is chosen: the account of the payment method the
+    /// order was last paid with.
+    pub payer: Option<AccountId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
@@ -719,6 +830,37 @@ pub struct Tickets {
     pub cancellations: Vec<CancellationView>,
     /// Sales over time, oldest first (R-TKT-8).
     pub sales: Vec<SalesPoint>,
+    /// The payment methods with what was paid with them, in creation order.
+    pub methods: Vec<MethodFigures>,
+    /// What one more ticket is expected to cost in fees, from [`Tickets::fee_mix`] (R-TKT-9).
+    pub expected_fee: FeeRate,
+    /// The payment methods' shares and the tickets per order the expected fee is worked out from.
+    pub fee_mix: FeeMix,
+    /// How each order's tickets of a tier were paid, as the latest import that had them says:
+    /// a cancellation's refund comes from that method's account. By order, then tier.
+    pub paid_with: Vec<OrderMethod>,
+}
+
+/// The payment method an order's tickets of one tier were paid with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderMethod {
+    pub order: String,
+    pub tier: TierId,
+    pub method: MethodId,
+}
+
+/// A payment method and its tickets: from the latest sheet with its cancelled tickets, and
+/// manual sales.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct MethodFigures {
+    #[serde(flatten)]
+    pub method: PaymentMethod,
+    pub tickets: u32,
+    pub gross: Cents,
+    pub fees: Cents,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
@@ -749,7 +891,8 @@ pub struct TicketTotals {
     pub unresolved: u32,
     /// Sold × price.
     pub gross: Cents,
-    /// The platform's fees on the sheet's tickets. They are not refunded (R-TKT-15).
+    /// The payment and shop fees on the tier's tickets, a fixed fee per order shared out over its
+    /// tiers by their gross. They are not refunded (R-TKT-15).
     pub fees: Cents,
     /// All refunds of the tier.
     pub refunds: Cents,
@@ -780,6 +923,8 @@ pub struct ManualSaleView {
     #[serde(flatten)]
     pub sale: ManualSale,
     pub gross: Cents,
+    /// Its payment method's fee.
+    pub fees: Cents,
     /// The generated income, absent for free tickets.
     pub txn: Option<TxnId>,
 }
@@ -797,15 +942,17 @@ impl Tickets {
     }
 
     pub(crate) fn compute(
-        tiers: &BTreeMap<TierId, Tier>,
+        pricing: &Pricing<'_>,
+        settings: TicketSettings,
         imports_by_id: &BTreeMap<ImportId, TicketImport>,
         sales: &BTreeMap<ManualSaleId, ManualSale>,
         cancellations: &BTreeMap<CancellationId, Cancellation>,
         generated: &BTreeMap<Origin, TxnId>,
-        ticket_account: Option<AccountId>,
     ) -> Result<Tickets, DomainError> {
+        let tiers = pricing.tiers;
         let imports = by_date(imports_by_id);
         let reckoning = reckon(&imports, cancellations, None);
+        let paid_with = methods_of(&imports);
 
         let mut views = Vec::new();
         for c in cancellations.values() {
@@ -820,10 +967,10 @@ impl Tickets {
                 gone_now: reckoning.gone.get(&c.id).copied().unwrap_or(0),
                 per_ticket,
                 refund,
-                payer: c
-                    .terms
-                    .as_ref()
-                    .and_then(|r| r.payer.or(default_payer(c, sales, ticket_account))),
+                payer: c.terms.as_ref().and_then(|r| {
+                    r.payer
+                        .or(default_payer(c, sales, &paid_with, pricing.methods))
+                }),
                 txn: generated
                     .get(&Origin::TicketRefund { cancellation: c.id })
                     .copied(),
@@ -831,18 +978,28 @@ impl Tickets {
             });
         }
 
-        let (per_tier, total) = figures_at(tiers, &imports, sales, cancellations, None)?;
-        let figures = per_tier
-            .into_iter()
+        let current = figures_at(pricing, &imports, sales, cancellations, None)?;
+        let figures = current
+            .per_tier
+            .iter()
             .filter_map(|(id, figures)| {
-                let tier = tiers.get(&id)?.clone();
-                Some(TierFigures { tier, figures })
+                let tier = tiers.get(id)?.clone();
+                Some(TierFigures {
+                    tier,
+                    figures: *figures,
+                })
             })
             .collect();
-        let conflicts = order_conflicts(&reckoning, &imports, cancellations);
-        let sales_points = sales_over_time(tiers, &imports, sales, cancellations)?;
+        let conflicts = order_conflicts(
+            &reckoning,
+            &imports,
+            cancellations,
+            &paid_with,
+            pricing.methods,
+        );
+        let sales_points = sales_over_time(pricing, &imports, sales, cancellations)?;
 
-        let imports = imports
+        let summaries = imports
             .iter()
             .map(|i| {
                 let counts: Vec<TierCount> = i
@@ -858,48 +1015,220 @@ impl Tickets {
             })
             .collect();
 
+        let mut per_method: BTreeMap<MethodId, (u32, Cents, Cents)> = current
+            .per_method
+            .iter()
+            .map(|(m, money)| (*m, (money.counts.values().sum(), money.gross, money.fees)))
+            .collect();
+        let mut sold = Sold {
+            per_method: BTreeMap::new(),
+            in_orders: current.per_method.values().map(|m| m.in_orders).sum(),
+            orders: current.per_method.values().map(|m| m.orders).sum(),
+        };
         let mut manual_sales = Vec::new();
         for s in sales.values() {
-            let money = tiers
-                .get(&s.draft.tier)
-                .map(|t| t.money(s.draft.count))
-                .transpose()?;
+            if s.draft.count > 0 {
+                sold.orders += 1;
+                sold.in_orders += s.draft.count;
+            }
+            let (gross, fees) = match tiers.get(&s.draft.tier) {
+                Some(t) => (t.gross(s.draft.count)?, sale_fees(s, pricing)?),
+                None => (Cents::ZERO, Cents::ZERO),
+            };
+            let sum = per_method.entry(s.draft.method).or_default();
+            *sum = (
+                sum.0 + s.draft.count,
+                sum.1.checked_add(gross)?,
+                sum.2.checked_add(fees)?,
+            );
             manual_sales.push(ManualSaleView {
                 sale: s.clone(),
-                gross: money.map_or(Cents::ZERO, |m| m.gross),
+                gross,
+                fees,
                 txn: generated.get(&Origin::TicketSale { sale: s.id }).copied(),
             });
         }
         manual_sales.sort_by_key(|s| (s.sale.draft.date, s.sale.id));
 
+        let methods = pricing
+            .methods
+            .values()
+            .map(|m| {
+                let (tickets, gross, fees) = per_method.get(&m.id).copied().unwrap_or_default();
+                MethodFigures {
+                    method: m.clone(),
+                    tickets,
+                    gross,
+                    fees,
+                }
+            })
+            .collect();
+        let order_ids = order_ids(imports_by_id);
+        sold.per_method = per_method.iter().map(|(m, (n, _, _))| (*m, *n)).collect();
+        let fee_mix = fee_mix(
+            pricing.methods,
+            settings.planned_order_size,
+            &sold,
+            order_ids,
+        );
+
         Ok(Tickets {
             tiers: figures,
-            total,
-            imports,
+            total: current.total,
+            imports: summaries,
             manual_sales,
             conflicts,
-            order_ids: order_ids(imports_by_id),
+            order_ids,
             cancellations: views,
             sales: sales_points,
+            methods,
+            expected_fee: expected_rate(pricing.methods, settings.shop_fee, &fee_mix),
+            fee_mix,
+            paid_with: paid_with
+                .into_iter()
+                .map(|((order, tier), method)| OrderMethod {
+                    order,
+                    tier,
+                    method,
+                })
+                .collect(),
         })
     }
 }
 
-/// Tickets and money per tier, in creation order, and in total, with the sheets known at one
-/// moment: `imports` in the order of [`by_date`], and manual sales and refunds up to `until`.
+/// What the money of tickets depends on besides the tickets themselves.
+#[derive(Clone, Copy)]
+pub(crate) struct Pricing<'a> {
+    pub tiers: &'a BTreeMap<TierId, Tier>,
+    pub methods: &'a BTreeMap<MethodId, PaymentMethod>,
+    pub shop_fee: ShopFee,
+}
+
+/// The sheet's tickets of one payment method: the latest import and its cancelled tickets.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MethodMoney {
+    pub counts: BTreeMap<TierId, u32>,
+    pub gross: Cents,
+    pub fees: Cents,
+    /// Orders with order IDs and sold tickets, and those tickets.
+    pub orders: u32,
+    pub in_orders: u32,
+}
+
+/// Ticket figures at one moment: per tier in creation order, in total, and the sheet's per
+/// payment method.
+pub(crate) struct TicketFigures {
+    pub per_tier: Vec<(TierId, TicketTotals)>,
+    pub total: TicketTotals,
+    pub per_method: BTreeMap<MethodId, MethodMoney>,
+}
+
+/// The method each order's tickets of a tier were last paid with, through `imports` in the order
+/// of [`by_date`]. An order that left the sheet keeps the method it last had.
+pub(crate) fn methods_of(imports: &[&TicketImport]) -> BTreeMap<(String, TierId), MethodId> {
+    let mut out = BTreeMap::new();
+    for import in imports {
+        for o in &import.orders {
+            out.insert((o.order.clone(), o.tier), o.method);
+        }
+    }
+    out
+}
+
+/// The payment fee of a manual sale: one payment, without the shop fee.
+pub(crate) fn sale_fees(sale: &ManualSale, pricing: &Pricing<'_>) -> Result<Cents, DomainError> {
+    let method = pricing
+        .methods
+        .get(&sale.draft.method)
+        .ok_or(DomainError::UnknownMethod)?;
+    let payment = Payment {
+        method,
+        order: true,
+        shop: false,
+        tickets: vec![(sale.draft.tier, sale.draft.count)],
+    };
+    Ok(try_sum(payment_fees(
+        &payment,
+        pricing.tiers,
+        pricing.shop_fee,
+    )?)?)
+}
+
+/// Tickets and money per tier, in creation order, in total, and per payment method, with the
+/// sheets known at one moment: `imports` in the order of [`by_date`], and manual sales and
+/// refunds up to `until`.
 pub(crate) fn figures_at(
-    tiers: &BTreeMap<TierId, Tier>,
+    pricing: &Pricing<'_>,
     imports: &[&TicketImport],
     sales: &BTreeMap<ManualSaleId, ManualSale>,
     cancellations: &BTreeMap<CancellationId, Cancellation>,
     until: Option<Date>,
-) -> Result<(Vec<(TierId, TicketTotals)>, TicketTotals), DomainError> {
+) -> Result<TicketFigures, DomainError> {
+    let tiers = pricing.tiers;
     let by_then = |date: Date| until.is_none_or(|d| date <= d);
     let reckoning = reckon(imports, cancellations, until);
     let sheet = imports.last().map(|i| i.counts()).unwrap_or_default();
+
+    // The sheet's sold tickets, per order and tier with their method: the latest import and the
+    // cancelled tickets that left it. They are paid per order, or per ticket without order IDs.
+    let paid_with = methods_of(imports);
+    let mut sold: BTreeMap<(String, TierId), (MethodId, u32)> = BTreeMap::new();
+    for o in imports
+        .last()
+        .map(|i| i.orders.as_slice())
+        .unwrap_or_default()
+    {
+        sold.insert((o.order.clone(), o.tier), (o.method, o.count));
+    }
+    for (key, count) in &reckoning.cancelled_orders {
+        let method = *paid_with.get(key).ok_or(DomainError::UnknownMethod)?;
+        sold.entry(key.clone()).or_insert((method, 0)).1 += count;
+    }
+    let mut payments: BTreeMap<(&str, MethodId), Vec<(TierId, u32)>> = BTreeMap::new();
+    for ((order, tier), (method, count)) in &sold {
+        payments
+            .entry((order.as_str(), *method))
+            .or_default()
+            .push((*tier, *count));
+    }
+    let mut fees: BTreeMap<TierId, Cents> = BTreeMap::new();
+    let mut per_method: BTreeMap<MethodId, MethodMoney> = BTreeMap::new();
+    for ((order, method), tickets) in payments {
+        let m = pricing
+            .methods
+            .get(&method)
+            .ok_or(DomainError::UnknownMethod)?;
+        let payment = Payment {
+            method: m,
+            order: order != NO_ORDER,
+            shop: true,
+            tickets,
+        };
+        let paid = payment_fees(&payment, tiers, pricing.shop_fee)?;
+        let money = per_method.entry(method).or_default();
+        let count: u32 = payment.tickets.iter().map(|(_, n)| n).sum();
+        if payment.order && count > 0 {
+            money.orders += 1;
+            money.in_orders += count;
+        }
+        for ((tier, count), fee) in payment.tickets.iter().zip(paid) {
+            let gross = tiers
+                .get(tier)
+                .ok_or(DomainError::UnknownTier)?
+                .gross(*count)?;
+            *money.counts.entry(*tier).or_insert(0) += count;
+            money.gross = money.gross.checked_add(gross)?;
+            money.fees = money.fees.checked_add(fee)?;
+            let sum = fees.entry(*tier).or_default();
+            *sum = sum.checked_add(fee)?;
+        }
+    }
+
     let mut manual: BTreeMap<TierId, u32> = BTreeMap::new();
     for s in sales.values().filter(|s| by_then(s.draft.date)) {
         *manual.entry(s.draft.tier).or_insert(0) += s.draft.count;
+        let sum = fees.entry(s.draft.tier).or_default();
+        *sum = sum.checked_add(sale_fees(s, pricing)?)?;
     }
     let mut unresolved: BTreeMap<TierId, u32> = BTreeMap::new();
     for ((_, tier), (count, _)) in &reckoning.unresolved {
@@ -924,9 +1253,8 @@ pub(crate) fn figures_at(
         let cancelled = reckoning.cancelled.get(&t.id).copied().unwrap_or(0);
         let manual = manual.get(&t.id).copied().unwrap_or(0);
         let sold = in_sheet + cancelled + manual;
-        // Manual sales pay no fee, so the two come from different counts.
-        let gross = t.money(sold)?.gross;
-        let fees = t.money(in_sheet + cancelled)?.fees;
+        let gross = t.gross(sold)?;
+        let fees = fees.get(&t.id).copied().unwrap_or_default();
         let refunds = refunds.get(&t.id).copied().unwrap_or_default();
         figures.push((
             t.id,
@@ -959,41 +1287,67 @@ pub(crate) fn figures_at(
         refunds: sum(|t| t.refunds)?,
         net: sum(|t| t.net)?,
     };
-    Ok((figures, total))
+    Ok(TicketFigures {
+        per_tier: figures,
+        total,
+        per_method,
+    })
 }
 
-/// What the sheets had brought in, net of fees, from each import on: oldest first, by the import's
-/// date. Refunds are apart, with their own dates.
+/// What the sheets had brought in, net of fees, per account the money arrives in, from each
+/// import on: oldest first, by the import's date. Refunds are apart, with their own dates.
 pub(crate) fn sheet_income(
-    tiers: &BTreeMap<TierId, Tier>,
+    pricing: &Pricing<'_>,
     imports: &BTreeMap<ImportId, TicketImport>,
     cancellations: &BTreeMap<CancellationId, Cancellation>,
-) -> Result<Vec<(Date, Cents)>, DomainError> {
+) -> Result<BTreeMap<AccountId, Vec<(Date, Cents)>>, DomainError> {
     let imports = by_date(imports);
-    (0..imports.len())
-        .map(|i| {
-            let date = imports[i].date;
-            let (_, total) = figures_at(
-                tiers,
-                &imports[..=i],
-                &BTreeMap::new(),
-                cancellations,
-                Some(date),
-            )?;
-            Ok((date, total.gross.checked_sub(total.fees)?))
-        })
-        .collect()
+    let accounts: BTreeSet<AccountId> = pricing
+        .methods
+        .values()
+        .filter_map(|m| m.draft.account)
+        .collect();
+    let mut out: BTreeMap<AccountId, Vec<(Date, Cents)>> = BTreeMap::new();
+    for i in 0..imports.len() {
+        let date = imports[i].date;
+        let figures = figures_at(
+            pricing,
+            &imports[..=i],
+            &BTreeMap::new(),
+            cancellations,
+            Some(date),
+        )?;
+        let mut net: BTreeMap<AccountId, Cents> =
+            accounts.iter().map(|a| (*a, Cents::ZERO)).collect();
+        for (method, money) in &figures.per_method {
+            let Some(account) = pricing.methods.get(method).and_then(|m| m.draft.account) else {
+                continue;
+            };
+            let sum = net.entry(account).or_default();
+            *sum = sum.checked_add(money.gross.checked_sub(money.fees)?)?;
+        }
+        for (account, income) in net {
+            out.entry(account).or_default().push((date, income));
+        }
+    }
+    Ok(out)
 }
 
-/// Who pays a refund nobody chose a payer for: whoever received the money (R-TKT-15).
+/// Who pays a refund nobody chose a payer for: whoever received the money (R-TKT-15), the
+/// account of the order's payment method or the destination of a manual sale.
 pub(crate) fn default_payer(
     c: &Cancellation,
     sales: &BTreeMap<ManualSaleId, ManualSale>,
-    ticket_account: Option<AccountId>,
+    paid_with: &BTreeMap<(String, TierId), MethodId>,
+    methods: &BTreeMap<MethodId, PaymentMethod>,
 ) -> Option<AccountId> {
-    match c.sale {
-        Some(sale) => sales.get(&sale).map(|s| s.draft.destination),
-        None => ticket_account,
+    match (c.sale, &c.order) {
+        (Some(sale), _) => sales.get(&sale).map(|s| s.draft.destination),
+        (None, Some(order)) => paid_with
+            .get(&(order.clone(), c.tier))
+            .and_then(|m| methods.get(m))
+            .and_then(|m| m.draft.account),
+        (None, None) => None,
     }
 }
 
@@ -1003,6 +1357,8 @@ fn order_conflicts(
     reckoning: &Reckoning,
     imports: &[&TicketImport],
     cancellations: &BTreeMap<CancellationId, Cancellation>,
+    paid_with: &BTreeMap<(String, TierId), MethodId>,
+    methods: &BTreeMap<MethodId, PaymentMethod>,
 ) -> Vec<OrderConflict> {
     let mut conflicts: BTreeMap<&str, OrderConflict> = BTreeMap::new();
     for ((order, tier), (count, since)) in &reckoning.unresolved {
@@ -1036,6 +1392,10 @@ fn order_conflicts(
                 count: *count,
                 since: *since,
                 matches,
+                payer: paid_with
+                    .get(&(order.clone(), *tier))
+                    .and_then(|m| methods.get(m))
+                    .and_then(|m| m.draft.account),
             });
     }
 
@@ -1087,7 +1447,6 @@ mod tests {
             draft: TierDraft {
                 name: name.into(),
                 price: Cents::new(3200).unwrap(),
-                fee_bp: 0,
                 quota: None,
                 aliases: aliases.iter().map(|a| (*a).into()).collect(),
             },
@@ -1104,9 +1463,43 @@ mod tests {
                 .map(|(tier, order)| BatchTicket {
                     tier: (*tier).into(),
                     order: Some((*order).into()),
+                    method: None,
                 })
                 .collect(),
         }
+    }
+
+    fn methods() -> BTreeMap<MethodId, PaymentMethod> {
+        let draft = crate::payments::PaymentMethodDraft {
+            name: "Default".into(),
+            aliases: Vec::new(),
+            fixed: Cents::ZERO,
+            fee_bp: 0,
+            charged_per: crate::payments::ChargedPer::Order,
+            account: None,
+            planned_bp: 0,
+        };
+        let paypal = crate::payments::PaymentMethodDraft {
+            name: "PayPal".into(),
+            aliases: vec!["PP".into()],
+            ..draft.clone()
+        };
+        BTreeMap::from([
+            (
+                MethodId(1),
+                PaymentMethod {
+                    id: MethodId(1),
+                    draft,
+                },
+            ),
+            (
+                MethodId(2),
+                PaymentMethod {
+                    id: MethodId(2),
+                    draft: paypal,
+                },
+            ),
+        ])
     }
 
     #[test]
@@ -1121,6 +1514,8 @@ mod tests {
                 ("vip", "3"),
             ]),
             &tiers,
+            &methods(),
+            Some(MethodId(1)),
         );
         assert_eq!(
             o.orders,
@@ -1128,11 +1523,13 @@ mod tests {
                 OrderCount {
                     order: "1".into(),
                     tier: TierId(1),
+                    method: MethodId(1),
                     count: 2
                 },
                 OrderCount {
                     order: "1".into(),
                     tier: TierId(2),
+                    method: MethodId(1),
                     count: 1
                 },
             ]
@@ -1158,6 +1555,8 @@ mod tests {
             orders: orders(
                 &sheet(&[("Regular", "1"), ("Regular", "1"), ("Regular", "2")]),
                 &tiers,
+                &methods(),
+                Some(MethodId(1)),
             )
             .orders,
         };
@@ -1170,6 +1569,8 @@ mod tests {
                 ("Regular", "3"),
             ]),
             &tiers,
+            &methods(),
+            Some(MethodId(1)),
             Some(&first),
             true,
         );
@@ -1202,7 +1603,6 @@ mod tests {
         let draft = |name: &str, aliases: &[&str]| TierDraft {
             name: name.into(),
             price: Cents::new(1800).unwrap(),
-            fee_bp: 0,
             quota: Some(10),
             aliases: aliases.iter().map(|a| (*a).into()).collect(),
         };
@@ -1229,45 +1629,59 @@ mod tests {
     }
 
     #[test]
-    fn a_tier_rounds_its_fee_and_refund_on_each_ticket() {
+    fn a_tier_rounds_its_refund_on_each_ticket() {
         let tier = Tier {
             id: TierId(1),
             draft: TierDraft {
                 name: "Early Bird".into(),
                 price: Cents::new(2_500).unwrap(),
-                fee_bp: 250,
                 quota: None,
                 aliases: Vec::new(),
             },
         };
-        // 0,625 € rounds to 0,63 € on each ticket, not 1,875 € to 1,88 € on the three.
-        let money = tier.money(3).unwrap();
-        assert_eq!(money.gross.get(), 7_500);
-        assert_eq!(money.fees.get(), 189);
-        assert_eq!(money.net.get(), 7_311);
+        assert_eq!(tier.gross(3).unwrap().get(), 7_500);
+        // 6,255 € rounds to 6,26 € on each ticket, not 18,765 € to 18,77 € on the three.
         assert_eq!(tier.refund(2_502, 3).unwrap().get(), 1_878);
         assert_eq!(tier.refund(2_502, 1).unwrap().get(), 626);
     }
 
     #[test]
-    fn the_fee_must_stay_below_the_price() {
-        let tiers = BTreeMap::new();
-        let draft = |price: i64, fee_bp: u32| TierDraft {
-            name: "T".into(),
-            price: Cents::new(price).unwrap(),
-            fee_bp,
-            quota: None,
-            aliases: Vec::new(),
+    fn payment_methods_come_from_the_sheet_or_the_default() {
+        let tiers = BTreeMap::from([tier(1, "Regular", &[])]);
+        let row = |order: &str, method: Option<&str>| BatchTicket {
+            tier: "Regular".into(),
+            order: Some(order.into()),
+            method: method.map(Into::into),
         };
-        assert!(clean_tier(draft(3200, 250), None, &tiers).is_ok());
-        assert!(clean_tier(draft(0, 250), None, &tiers).is_ok());
+        let batch = TicketBatch {
+            source: "s".into(),
+            sha256: "ab".into(),
+            tickets: vec![
+                row("1", Some("pp")),
+                row("1", Some(" PayPal ")),
+                row("2", None),
+                row("2", Some("")),
+                row("3", Some("Card")),
+                row("4", Some("PayPal")),
+                row("4", None),
+            ],
+        };
+        let o = orders(&batch, &tiers, &methods(), Some(MethodId(1)));
+        let paid: Vec<_> = o
+            .orders
+            .iter()
+            .map(|o| (o.order.as_str(), o.method))
+            .collect();
+        assert_eq!(paid[..2], [("1", MethodId(2)), ("2", MethodId(1))]);
+        assert_eq!(o.defaulted, 3);
         assert_eq!(
-            clean_tier(draft(1, 5000), None, &tiers),
-            Err(DomainError::FeeTooHigh)
+            o.unknown_methods,
+            [UnknownTier {
+                name: "Card".into(),
+                rows: 1
+            }]
         );
-        assert_eq!(
-            clean_tier(draft(3200, BP_FULL), None, &tiers),
-            Err(DomainError::FeeTooHigh)
-        );
+        // Order 4 was paid two ways.
+        assert_eq!(o.mixed, ["4"]);
     }
 }

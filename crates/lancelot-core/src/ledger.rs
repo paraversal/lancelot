@@ -133,16 +133,11 @@ fn book_figure(
     tickets: &TicketIncome<'_>,
 ) -> Result<BookFigure, MoneyError> {
     let movement = account.net_movement;
-    let sheet = tickets.account == Some(account.id);
-    let from_sheet = if sheet {
-        tickets
-            .sheet_income
-            .iter()
-            .rfind(|(date, _)| until.is_none_or(|d| *date <= d))
-            .map_or(Cents::ZERO, |(_, income)| *income)
-    } else {
-        Cents::ZERO
-    };
+    let income = tickets.sheet_income.get(&account.id);
+    let sheet = income.is_some();
+    let from_sheet = income
+        .and_then(|i| i.iter().rfind(|(date, _)| until.is_none_or(|d| *date <= d)))
+        .map_or(Cents::ZERO, |(_, income)| *income);
     let total = txns
         .values()
         .filter(|t| until.is_none_or(|d| t.date <= d))
@@ -154,12 +149,11 @@ fn book_figure(
     Ok(BookFigure { total, from_sheet })
 }
 
-/// Where the sheets' money arrives, and how much they had brought in by each import's date, oldest
-/// first.
+/// How much the sheets had brought in by each import's date, oldest first, per account their
+/// money arrives in: the accounts of the payment methods.
 #[derive(Clone, Copy)]
 pub struct TicketIncome<'a> {
-    pub account: Option<AccountId>,
-    pub sheet_income: &'a [(Date, Cents)],
+    pub sheet_income: &'a BTreeMap<AccountId, Vec<(Date, Cents)>>,
 }
 
 /// What [`Ledger::compute`] needs from the book.

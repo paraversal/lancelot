@@ -201,13 +201,15 @@ describe('historyChanges', () => {
 	it('shows budget estimates and ticket fees in the chosen format', () => {
 		const changes = historyChanges(
 			[
-				entry(6, 't3', 'ticket_tier', 1, 'create', null, {
+				entry(6, 't3', 'payment_method', 1, 'create', null, {
 					id: 1,
-					name: 'Early',
-					price: 2500,
-					feeBp: 250,
-					quota: null,
-					aliases: []
+					name: 'PayPal',
+					aliases: [],
+					fixed: 39,
+					feeBp: 299,
+					chargedPer: 'order',
+					account: null,
+					plannedBp: 0
 				}),
 				entry(5, 't2', 'budget_line', 1, 'create', null, {
 					id: 1,
@@ -224,7 +226,7 @@ describe('historyChanges', () => {
 		expect(changes[0].rows[0].fields).toContainEqual({
 			label: 'Fee',
 			before: null,
-			after: '2.5 %'
+			after: '€0.39 + 2.99 %'
 		});
 		expect(changes[1].rows[0].fields).toContainEqual({
 			label: 'Estimate',

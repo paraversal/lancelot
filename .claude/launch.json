@@ -12,6 +12,14 @@
       "port": 5173
     },
     {
+      "name": "ui-just",
+      "runtimeExecutable": "just",
+      "runtimeArgs": [
+        "ui"
+      ],
+      "port": 5173
+    },
+    {
       "name": "bridge",
       "runtimeExecutable": "cargo",
       "runtimeArgs": [

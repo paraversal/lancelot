@@ -59,6 +59,12 @@ pub struct CancellationId(#[ts(type = "number")] pub i64);
 #[serde(transparent)]
 pub struct ManualSaleId(#[ts(type = "number")] pub i64);
 
+/// Identifies a payment method within one event: how tickets were paid, and what it costs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, TS, Deserialize)]
+#[ts(export)]
+#[serde(transparent)]
+pub struct MethodId(#[ts(type = "number")] pub i64);
+
 /// Identifies a cost centre within one event (R-CC-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, TS, Deserialize)]
 #[ts(export)]
@@ -116,7 +122,7 @@ impl AccountKind {
 pub enum Role {
     /// The income category of ticket sales (R-TKT-6).
     Tickets,
-    /// The expense category of platform fees, made when a tier first has a fee (R-TKT-6).
+    /// The expense category of payment and shop fees, made when tickets first have a fee (R-TKT-6).
     TicketFees,
     /// The income category of refunds, made with the first refund (R-TKT-15).
     TicketRefunds,
@@ -265,8 +271,8 @@ pub struct Txn {
 pub enum Origin {
     #[default]
     Manual,
-    /// The ticket income of one tier from the latest import of the sheet.
-    TicketImport { tier: TierId },
+    /// The ticket income of one payment method from the latest import of the sheet.
+    TicketImport { method: MethodId },
     /// A manual ticket sale.
     TicketSale { sale: ManualSaleId },
     /// The refund of a cancellation: negative income (R-TKT-15).
@@ -435,6 +441,10 @@ pub enum Estimate {
         #[serde(default)]
         per: Vec<AssumptionId>,
     },
+    /// Fees on ticket income: the expected fee on the tickets the ticket income lines plan for.
+    /// Only on the ticket fees category, and once per event. The budget works it out
+    /// ([`crate::Budget`]); on its own it is 0.
+    TicketFees,
 }
 
 impl Estimate {
@@ -446,6 +456,7 @@ impl Estimate {
     ) -> Result<Cents, crate::money::MoneyError> {
         match self {
             Estimate::Amount { amount } => Ok(*amount),
+            Estimate::TicketFees => Ok(Cents::ZERO),
             Estimate::Quantity {
                 quantity,
                 unit_price,

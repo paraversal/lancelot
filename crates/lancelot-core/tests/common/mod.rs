@@ -117,3 +117,38 @@ pub fn attach(book: &mut Book, txn: TxnId) -> AttachmentId {
     book.add_attachment(txn, "receipt.jpg", "image/jpeg", 1024, "00", now())
         .unwrap()
 }
+
+/// The event's default payment method.
+pub fn default_method(book: &Book) -> MethodId {
+    book.ticket_settings().default_method.unwrap()
+}
+
+/// Its default payment method's draft.
+pub fn default_draft(book: &Book) -> PaymentMethodDraft {
+    book.payment_method(default_method(book))
+        .unwrap()
+        .draft
+        .clone()
+}
+
+/// A payment method that charges `fee_bp` per ticket, as a tier's fee did, with its money in the
+/// default method's account.
+pub fn card(book: &mut Book, fee_bp: u32) -> MethodId {
+    book.add_payment_method(PaymentMethodDraft {
+        name: "Card".into(),
+        fee_bp,
+        charged_per: ChargedPer::Ticket,
+        ..default_draft(book)
+    })
+    .unwrap()
+}
+
+/// The batch with the tickets labelled `tier`, in any case, paid with `method`.
+pub fn paid(mut batch: TicketBatch, tier: &str, method: &str) -> TicketBatch {
+    for t in &mut batch.tickets {
+        if t.tier.trim().eq_ignore_ascii_case(tier) {
+            t.method = Some(method.into());
+        }
+    }
+    batch
+}

@@ -760,7 +760,7 @@
 				onclick={() =>
 					goto(
 						origin.type === 'ticketImport'
-							? `/event/tickets?tier=${origin.tier}`
+							? '/event/tickets'
 							: origin.type === 'ticketSale'
 								? `/event/tickets?sale=${origin.sale}`
 								: origin.type === 'ticketRefund'

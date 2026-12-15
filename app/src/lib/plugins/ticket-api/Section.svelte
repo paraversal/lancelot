@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Pulls the tickets sold and hands them to the review (R-TKT-3). Items it can't read are listed
 	// first, never dropped silently (R-TKT-4). A source without an Order field gives tickets without
-	// order IDs, counted per tier.
+	// order IDs, counted per tier; one with a Payment field says how each was paid.
 	import Button from '../../components/Button.svelte';
 	import type { TicketBatch, TicketSectionProps } from '../api';
 	import { ticketsOf } from './batch';
@@ -24,7 +24,7 @@
 		error = null;
 		held = null;
 		try {
-			const read = ticketsOf(await ctx.pull(['tier', 'order']), ctx.ticketOrderIds);
+			const read = ticketsOf(await ctx.pull(['tier', 'order', 'payment']), ctx.ticketOrderIds);
 			if ('error' in read) error = read.error;
 			else if (read.problems.length) held = read;
 			else review(read.batch);

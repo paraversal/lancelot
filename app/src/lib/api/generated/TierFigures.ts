@@ -6,11 +6,7 @@ export type TierFigures = { id: TierId, name: string,
 /**
  * The gross price of one ticket.
  */
-price: Cents, 
-/**
- * The platform's fee in basis points: `250` is 2,5 % (R-TKT-10).
- */
-feeBp: number, quota: number | null, 
+price: Cents, quota: number | null, 
 /**
  * Other names the sheet uses for this tier (R-TKT-2). The tier's own name always matches.
  */
@@ -45,7 +41,8 @@ unresolved: number,
  */
 gross: Cents, 
 /**
- * The platform's fees on the sheet's tickets. They are not refunded (R-TKT-15).
+ * The payment and shop fees on the tier's tickets, a fixed fee per order shared out over its
+ * tiers by their gross. They are not refunded (R-TKT-15).
  */
 fees: Cents, 
 /**

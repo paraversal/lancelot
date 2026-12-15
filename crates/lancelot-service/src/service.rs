@@ -1277,7 +1277,6 @@ mod tests {
         let tier = |name: &str, price| TierDraft {
             name: name.into(),
             price: lancelot_core::Cents::new(price).unwrap(),
-            fee_bp: 0,
             quota: None,
             aliases: Vec::new(),
         };
@@ -1319,7 +1318,9 @@ mod tests {
             .add(|b| b.add_person("Bob", Person::default()))
             .unwrap()
             .id;
+        let method = open.snapshot.tickets.methods[0].method.id;
         let sale = |count| ManualSaleDraft {
+            method,
             tier: regular,
             count,
             destination: bob,
@@ -1350,7 +1351,6 @@ mod tests {
         let tier = |name: &str, price| TierDraft {
             name: name.into(),
             price: lancelot_core::Cents::new(price).unwrap(),
-            fee_bp: 0,
             quota: None,
             aliases: Vec::new(),
         };

@@ -3,17 +3,13 @@ import type { Cents } from "./Cents";
 import type { TierId } from "./TierId";
 
 /**
- * A kind of ticket with its price (R-TKT-1).
+ * A kind of ticket with its price (R-TKT-1). Its fees depend on how it is paid.
  */
 export type Tier = { id: TierId, name: string, 
 /**
  * The gross price of one ticket.
  */
-price: Cents, 
-/**
- * The platform's fee in basis points: `250` is 2,5 % (R-TKT-10).
- */
-feeBp: number, quota: number | null, 
+price: Cents, quota: number | null, 
 /**
  * Other names the sheet uses for this tier (R-TKT-2). The tier's own name always matches.
  */

@@ -10,6 +10,7 @@
 	import type { CancellationId } from '#lib/api/generated/CancellationId.ts';
 	import type { CancellationView } from '#lib/api/generated/CancellationView.ts';
 	import type { ManualSaleId } from '#lib/api/generated/ManualSaleId.ts';
+	import type { MethodId } from '#lib/api/generated/MethodId.ts';
 	import type { TicketBatch } from '#lib/api/generated/TicketBatch.ts';
 	import type { TierId } from '#lib/api/generated/TierId.ts';
 	import { tierColor } from '#lib/colors.ts';
@@ -23,8 +24,12 @@
 	import { plugins } from '#lib/plugins/registry.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import {
+		averagePrice,
 		conflictCount,
+		feeOn,
 		formatFee,
+		methodFee,
+		methodRate,
 		orderName,
 		otherTicketIncome,
 		shortDay
@@ -32,7 +37,10 @@
 	import CancellationPanel from './CancellationPanel.svelte';
 	import ConflictCard from './ConflictCard.svelte';
 	import ImportPanel from './ImportPanel.svelte';
+	import MethodPanel from './MethodPanel.svelte';
 	import SalePanel from './SalePanel.svelte';
+	import MixPanel from './MixPanel.svelte';
+	import ShopFeePanel from './ShopFeePanel.svelte';
 	import TierPanel from './TierPanel.svelte';
 
 	const snapshot = $derived(session.event!.snapshot);
@@ -41,13 +49,17 @@
 	const latest = $derived(tickets.imports.at(-1) ?? null);
 	const conflicts = $derived(conflictCount(tickets));
 	const otherIncome = $derived(otherTicketIncome(snapshot));
+	const average = $derived(averagePrice(tickets.tiers));
 	const ticketCategory = $derived(snapshot.accounts.find((a) => a.role === 'tickets')?.id);
 
 	type Open =
 		| { type: 'tier'; id: TierId | null; name?: string; then?: TicketBatch | null }
 		| { type: 'import'; batch: TicketBatch | null }
 		| { type: 'sale'; id: ManualSaleId | null }
-		| { type: 'cancellation'; id: CancellationId | null };
+		| { type: 'cancellation'; id: CancellationId | null }
+		| { type: 'method'; id: MethodId | null; name?: string; then?: TicketBatch | null }
+		| { type: 'shop' }
+		| { type: 'mix' };
 	let panel = $state<Open | null>(null);
 	let panelKey = $state(0);
 	/** A plugin's own panel. It takes the place of the page's. */
@@ -174,7 +186,7 @@
 					<div class="row head" role="row">
 						<span class="name"></span>
 						<span class="num price">Price</span>
-						<span class="num fee">Fee</span>
+						<span class="num fee">Fees</span>
 						<span class="sold">Sold</span>
 						<span class="num gross">Gross</span>
 					</div>
@@ -193,7 +205,7 @@
 								{#if t.unresolved}<span class="unresolved">−{t.unresolved} open</span>{/if}
 							</span>
 							<span class="num price">{formatAmount(t.price, format)}</span>
-							<span class="num fee">{formatFee(t.feeBp, format)}</span>
+							<span class="num fee">{t.fees ? formatAmount(-t.fees, format) : ''}</span>
 							<span class="sold">
 								<span class="count">
 									<strong>{t.places}</strong>{#if t.quota !== null}<span class="quota">
@@ -283,6 +295,77 @@
 						{/if}
 					</div>
 				{/if}
+
+				<div class="rows methods" aria-label="Payment methods">
+					<div class="row head"><span class="name">Payment methods</span></div>
+					{#each tickets.methods as m (m.id)}
+						<button
+							type="button"
+							class="row method"
+							class:selected={panel?.type === 'method' && panel.id === m.id}
+							onclick={() => show({ type: 'method', id: m.id })}
+						>
+							<span class="name">
+								<span class="label">{m.name}</span>
+								{#if m.id === snapshot.ticketSettings.defaultMethod}
+									<span class="tag">default</span>
+								{/if}
+								<span class="detail">{methodFee(m, format)}</span>
+								{#if average && (m.fixed || m.feeBp)}
+									<span class="detail"
+										>{formatFee(
+											Math.round(
+												(feeOn(methodRate(m, tickets.feeMix.orderSize), average) * 10000) / average
+											),
+											format
+										)} at {formatAmount(average, format)}</span
+									>
+								{/if}
+							</span>
+							<span class="num">{m.fees ? formatAmount(-m.fees, format) : '–'}</span>
+						</button>
+					{/each}
+					{#if !session.closed}
+						<button
+							type="button"
+							class="row add"
+							class:selected={panel?.type === 'method' && panel.id === null}
+							onclick={() => show({ type: 'method', id: null })}
+						>
+							<Icon name="plus" size={14} />Payment method
+						</button>
+					{/if}
+					<button
+						type="button"
+						class="row method"
+						class:selected={panel?.type === 'shop'}
+						onclick={() => show({ type: 'shop' })}
+					>
+						<span class="name">
+							<span class="label">Shop fee</span>
+							<span class="detail"
+								>{snapshot.ticketSettings.shopFee.fixed || snapshot.ticketSettings.shopFee.feeBp
+									? `${methodFee(snapshot.ticketSettings.shopFee, format)} per sheet ticket`
+									: 'None'}</span
+							>
+						</span>
+					</button>
+					<button
+						type="button"
+						class="row method"
+						class:selected={panel?.type === 'mix'}
+						onclick={() => show({ type: 'mix' })}
+					>
+						<span class="name">
+							<span class="label">Expected fee</span>
+							<span class="detail"
+								>{methodFee(tickets.expectedFee, format)} per ticket · {tickets.feeMix.actual
+									? 'as sold so far'
+									: 'as planned'}</span
+							>
+						</span>
+					</button>
+				</div>
 			</div>
 			{#if snapshot.profitability || tickets.sales.length}
 				<div class="statistics" role="group" aria-label="Statistics">
@@ -318,6 +401,7 @@
 				batch={panel.batch}
 				onclose={() => show(null)}
 				onnewtier={(name, batch) => show({ type: 'tier', id: null, name, then: batch })}
+				onnewmethod={(name, batch) => show({ type: 'method', id: null, name, then: batch })}
 			/>
 		{:else if panel?.type === 'sale'}
 			<SalePanel
@@ -327,6 +411,17 @@
 			/>
 		{:else if panel?.type === 'cancellation'}
 			<CancellationPanel id={panel.id} onclose={() => show(null)} />
+		{:else if panel?.type === 'method'}
+			{@const then = panel.then}
+			<MethodPanel
+				id={panel.id}
+				name={panel.name}
+				onclose={() => show(then !== undefined ? { type: 'import', batch: then } : null)}
+			/>
+		{:else if panel?.type === 'shop'}
+			<ShopFeePanel onclose={() => show(null)} />
+		{:else if panel?.type === 'mix'}
+			<MixPanel onclose={() => show(null)} />
 		{/if}
 	{/key}
 	{@render pluginPanel?.()}
@@ -488,12 +583,27 @@
 		color: var(--color-attention);
 	}
 
-	.cancellation {
+	.cancellation,
+	.method {
 		min-height: 40px;
 		font-size: 13px;
 	}
 
-	button.cancellation:hover .label {
+	.method .detail,
+	.method .tag {
+		flex: none;
+		font-size: var(--type-xs);
+		color: var(--color-ink-muted);
+	}
+
+	.method .tag {
+		padding: 1px 6px;
+		border-radius: var(--radius-sm);
+		background: var(--color-paper-sunk);
+	}
+
+	button.cancellation:hover .label,
+	button.method:hover .label {
 		text-decoration: underline;
 		text-underline-offset: 3px;
 	}

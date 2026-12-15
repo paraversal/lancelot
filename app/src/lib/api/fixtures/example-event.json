@@ -12,7 +12,12 @@
   },
   "ticketSettings": {
     "enabled": true,
-    "account": 1
+    "defaultMethod": 1,
+    "shopFee": {
+      "fixed": 0,
+      "feeBp": 0
+    },
+    "plannedOrderSize": 100
   },
   "accounts": [
     {
@@ -1659,7 +1664,11 @@
           "forecast": 21600
         }
       }
-    ]
+    ],
+    "ticketIncome": {
+      "tickets": 26000,
+      "gross": 650000
+    }
   },
   "tickets": {
     "tiers": [],
@@ -1680,7 +1689,37 @@
     "conflicts": [],
     "orderIds": null,
     "cancellations": [],
-    "sales": []
+    "sales": [],
+    "methods": [
+      {
+        "id": 1,
+        "name": "Default",
+        "aliases": [],
+        "fixed": 0,
+        "feeBp": 0,
+        "chargedPer": "order",
+        "account": 1,
+        "plannedBp": 0,
+        "tickets": 0,
+        "gross": 0,
+        "fees": 0
+      }
+    ],
+    "expectedFee": {
+      "fixed": 0,
+      "feeBp": 0
+    },
+    "feeMix": {
+      "shares": [
+        {
+          "method": 1,
+          "shareBp": 0
+        }
+      ],
+      "orderSize": 100,
+      "actual": false
+    },
+    "paidWith": []
   },
   "profitability": {
     "projected": 176500,

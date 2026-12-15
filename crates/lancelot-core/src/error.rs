@@ -78,10 +78,24 @@ pub enum DomainError {
     AccountInUse,
     #[error("a cash count cannot be below zero")]
     NegativeCashCount,
-    #[error("the fee must be lower than the price")]
+    #[error("the fee must be below 100 %")]
     FeeTooHigh,
-    #[error("choose the account the ticket money arrives in")]
+    #[error("the planned share must be at most 100 %")]
+    ShareTooHigh,
+    #[error("fees on ticket income are planned once, on the ticket fees category")]
+    TicketFeesEstimate,
+    #[error("choose the account the money of this payment method arrives in")]
     NoTicketAccount,
+    #[error("unknown payment method")]
+    UnknownMethod,
+    #[error("tickets were imported or sold with this payment method, so it cannot be deleted")]
+    MethodInUse,
+    #[error("the default payment method cannot be deleted: make another one the default first")]
+    DefaultMethod,
+    #[error("the ticket sheet has payment methods that match no method: {}", names.join(", "))]
+    UnknownMethods { names: Vec<String> },
+    #[error("these orders have tickets paid in different ways: {}", orders.join(", "))]
+    MixedMethods { orders: Vec<String> },
     #[error("tickets are switched off for this event")]
     TicketsOff,
     #[error("this event has tiers or sales: delete them before switching tickets off")]
@@ -160,7 +174,14 @@ impl DomainError {
             DomainError::AccountInUse => "account_in_use",
             DomainError::NegativeCashCount => "negative_cash_count",
             DomainError::FeeTooHigh => "fee_too_high",
+            DomainError::ShareTooHigh => "share_too_high",
+            DomainError::TicketFeesEstimate => "ticket_fees_estimate",
             DomainError::NoTicketAccount => "no_ticket_account",
+            DomainError::UnknownMethod => "unknown_method",
+            DomainError::MethodInUse => "method_in_use",
+            DomainError::DefaultMethod => "default_method",
+            DomainError::UnknownMethods { .. } => "unknown_methods",
+            DomainError::MixedMethods { .. } => "mixed_methods",
             DomainError::TicketsOff => "tickets_off",
             DomainError::TicketsInUse => "tickets_in_use",
             DomainError::UnknownImport => "unknown_import",
@@ -201,7 +222,10 @@ impl DomainError {
             DomainError::InvalidBic => Some("bic"),
             DomainError::SplitMismatch => Some("lines"),
             DomainError::FeeTooHigh => Some("feeBp"),
+            DomainError::ShareTooHigh => Some("plannedBp"),
+            DomainError::TicketFeesEstimate => Some("estimate"),
             DomainError::UnknownTier => Some("tier"),
+            DomainError::UnknownMethod => Some("method"),
             DomainError::UnknownOrder => Some("order"),
             DomainError::TooManyTickets => Some("count"),
             DomainError::RefundTooHigh => Some("refundBp"),

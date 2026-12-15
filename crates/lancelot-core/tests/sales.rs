@@ -7,21 +7,22 @@ use common::*;
 use lancelot_core::*;
 use proptest::prelude::*;
 
-fn tier(name: &str, price: &str, fee_bp: u32, quota: Option<u32>) -> TierDraft {
+fn tier(name: &str, price: &str, quota: Option<u32>) -> TierDraft {
     TierDraft {
         name: name.into(),
         price: eur(price),
-        fee_bp,
         quota,
         aliases: Vec::new(),
     }
 }
 
-/// Early Bird at 25 € and Regular at 32 € with a 2,5 % fee and 10 places.
+/// Early Bird at 25 € and Regular at 32 € with 10 places. Regular tickets from the sheet are
+/// paid by card, at 2,5 % a ticket.
 fn with_tiers() -> (Book, TierId, TierId) {
     let mut book = new_book();
-    let early = book.add_tier(tier("Early Bird", "25", 0, None)).unwrap();
-    let regular = book.add_tier(tier("Regular", "32", 250, Some(10))).unwrap();
+    card(&mut book, 250);
+    let early = book.add_tier(tier("Early Bird", "25", None)).unwrap();
+    let regular = book.add_tier(tier("Regular", "32", Some(10))).unwrap();
     (book, early, regular)
 }
 
@@ -33,8 +34,22 @@ fn sheet(name: &str, rows: &[(&str, &str)]) -> TicketBatch {
     batch(name, text.as_bytes())
 }
 
+/// Imports the rows. Where the book has a Card method, the orders with a Regular ticket are paid
+/// with it.
 fn import(book: &mut Book, day: u8, rows: &[(&str, &str)]) -> ImportId {
-    let s = sheet(&format!("tickets-{day}.csv"), rows);
+    let mut s = sheet(&format!("tickets-{day}.csv"), rows);
+    if book.payment_methods().any(|m| m.draft.name == "Card") {
+        let by_card: Vec<_> = rows
+            .iter()
+            .filter(|(_, tier)| *tier == "Regular")
+            .map(|(order, _)| Some((*order).to_owned()))
+            .collect();
+        for t in &mut s.tickets {
+            if by_card.contains(&t.order) {
+                t.method = Some("Card".into());
+            }
+        }
+    }
     book.import_tickets(&s, june(day), now()).unwrap()
 }
 
@@ -57,6 +72,7 @@ fn refund(count: u32, refund_bp: u32, day: u8) -> Resolution {
 fn sale(book: &mut Book, tier: TierId, count: u32, day: u8) -> ManualSaleId {
     let destination = person(book, &format!("Seller {day}"));
     book.add_manual_sale(ManualSaleDraft {
+        method: default_method(book),
         tier,
         count,
         destination,
@@ -362,10 +378,19 @@ fn break_even_counts_tickets_overall_and_per_tier() {
     // 937,60 € at an average of 31,20 € is 30,05…
     assert_eq!(p.tickets, Some(31));
 
+    // Per tier, the price less the fee expected on a ticket: both tickets sold were paid by
+    // card, so the next one is expected to be too, at 2,5 %.
+    assert_eq!(
+        book.tickets().expected_fee,
+        FeeRate {
+            fixed: Cents::ZERO,
+            fee_bp: 250
+        }
+    );
     let early = p.tiers.iter().find(|t| t.tier == early).unwrap();
     assert_eq!(
         (early.net_price, early.tickets, early.left),
-        (eur("25"), 38, None)
+        (eur("24,37"), 39, None)
     );
     // The quota of 10 has 8 places left: this tier alone cannot do it.
     let regular = p.tiers.iter().find(|t| t.tier == regular).unwrap();
@@ -392,7 +417,7 @@ fn a_refund_lowers_the_average_and_gives_the_place_back() {
 #[test]
 fn nothing_sold_uses_the_average_of_the_tiers_and_free_tiers_count_for_nothing() {
     let (mut book, _, _) = with_budget(&[]);
-    let free = book.add_tier(tier("Helper", "0", 0, None)).unwrap();
+    let free = book.add_tier(tier("Helper", "0", None)).unwrap();
     let p = book.profitability().unwrap();
     // 1.000 € at the average of 25 € and 31,20 € is 35,58…
     assert_eq!(p.tickets, Some(36));
@@ -406,11 +431,12 @@ fn everything_refunded_falls_back_on_the_average_of_the_tiers() {
     import(&mut book, 2, &[]);
     book.resolve_conflict("1", regular, refund(1, 10_000, 3))
         .unwrap();
-    // The ticket brought in 32 € − 0,80 € − 32 €: nothing to take an average from.
+    // The ticket brought in 32 € − 0,80 € − 32 €: nothing to take an average from. The tiers
+    // bring in 24,37 € and 31,20 € after the card's 2,5 %.
     let p = book.profitability().unwrap();
     assert_eq!(book.tickets().total.net, eur("-0,80"));
     assert_eq!(p.gap, eur("1.000,80"));
-    assert_eq!(p.tickets, Some(36));
+    assert_eq!(p.tickets, Some(37));
 }
 
 /// A budget of 1.000 € and no tiers yet.
@@ -439,7 +465,7 @@ fn without_tiers_or_with_only_free_ones_there_is_no_count() {
         (eur("1.000"), None, None)
     );
 
-    book.add_tier(tier("Helper", "0", 0, None)).unwrap();
+    book.add_tier(tier("Helper", "0", None)).unwrap();
     let p = book.profitability().unwrap();
     assert_eq!((p.tickets, p.places_left), (None, None));
     assert!(p.tiers.is_empty());
@@ -452,10 +478,10 @@ fn places_left_add_up_only_when_every_paying_tier_has_a_quota() {
     assert_eq!(book.profitability().unwrap().places_left, None);
 
     let mut book = budget_only();
-    book.add_tier(tier("Regular", "32", 0, Some(10))).unwrap();
-    book.add_tier(tier("Supporter", "45", 0, Some(5))).unwrap();
+    book.add_tier(tier("Regular", "32", Some(10))).unwrap();
+    book.add_tier(tier("Supporter", "45", Some(5))).unwrap();
     // A free tier without a quota changes nothing: its places close no gap.
-    book.add_tier(tier("Helper", "0", 0, None)).unwrap();
+    book.add_tier(tier("Helper", "0", None)).unwrap();
     import(&mut book, 1, &[("1", "Regular"), ("2", "Regular")]);
     assert_eq!(book.profitability().unwrap().places_left, Some(13));
 }
@@ -540,6 +566,7 @@ proptest! {
             let tier = if *tier == 0 { early } else { regular };
             let destination = person(&mut book, &format!("Seller {i}"));
             let id = book.add_manual_sale(ManualSaleDraft {
+                method: default_method(&book),
                 tier, count: *count, destination, date: june(*day), reference: None,
             }).unwrap();
             if let Some((bp, day)) = refunds.next() {
@@ -595,4 +622,100 @@ proptest! {
             prop_assert_eq!(p.tickets, Some(0));
         }
     }
+}
+
+// --- fees on ticket income -------------------------------------------------------------------
+
+fn line(category: AccountId, description: &str, estimate: Estimate) -> BudgetLineDraft {
+    BudgetLineDraft {
+        cost_centre: None,
+        category,
+        description: description.into(),
+        estimate,
+        complete: false,
+    }
+}
+
+#[test]
+fn fees_on_ticket_income_follow_the_income_lines_and_the_mix() {
+    let (mut book, _, _) = with_tiers();
+    let tickets = role(&book, Role::Tickets);
+    // 100 tickets at 25 €, and 640 € at the tiers' average of 28,50 €: 22,46 tickets.
+    book.add_budget_line(line(
+        tickets,
+        "Early birds",
+        Estimate::Quantity {
+            quantity: 100,
+            unit_price: eur("25"),
+            per: Vec::new(),
+        },
+    ))
+    .unwrap();
+    book.add_budget_line(line(
+        tickets,
+        "At the door",
+        Estimate::Amount { amount: eur("640") },
+    ))
+    .unwrap();
+    let fees = book.plan_ticket_fees().unwrap();
+    assert_eq!(
+        book.budget().ticket_income,
+        PlannedTickets {
+            tickets: 12_246,
+            gross: eur("3.140")
+        }
+    );
+    // Nothing sold or planned: half by card at 2,5 %, 1,25 % of 3.140 €.
+    assert_eq!(book.budget().line(fees).unwrap().estimate, eur("39,25"));
+
+    // A fixed 0,40 € on half the tickets adds 0,20 € × 122,46.
+    let card = book
+        .payment_methods()
+        .find(|m| m.draft.name == "Card")
+        .unwrap()
+        .clone();
+    book.update_payment_method(
+        card.id,
+        PaymentMethodDraft {
+            fixed: eur("0,40"),
+            ..card.draft
+        },
+    )
+    .unwrap();
+    assert_eq!(book.budget().line(fees).unwrap().estimate, eur("63,74"));
+
+    // Once tickets sell, the mix is what sold: Regular by card.
+    import(&mut book, 1, &[("1", "Regular")]);
+    assert!(book.tickets().fee_mix.actual);
+    assert_eq!(
+        book.tickets().expected_fee,
+        FeeRate {
+            fixed: eur("0,40"),
+            fee_bp: 250
+        }
+    );
+    // 0,40 € × 122,46 + 2,5 % of 3.140 € = 48,98 € + 78,50 €.
+    assert_eq!(book.budget().line(fees).unwrap().estimate, eur("127,48"));
+}
+
+#[test]
+fn fees_on_ticket_income_are_planned_once_on_the_fee_category() {
+    let (mut book, _, _) = with_tiers();
+    let kitchen = expense(&book, "Kitchen");
+    assert_eq!(
+        book.add_budget_line(line(kitchen, "Fees", Estimate::TicketFees)),
+        Err(DomainError::TicketFeesEstimate)
+    );
+    book.plan_ticket_fees().unwrap();
+    let fees = role(&book, Role::TicketFees);
+    assert_eq!(
+        book.plan_ticket_fees(),
+        Err(DomainError::TicketFeesEstimate)
+    );
+    assert_eq!(
+        book.add_budget_line(line(fees, "More fees", Estimate::TicketFees)),
+        Err(DomainError::TicketFeesEstimate)
+    );
+    // Without ticket income lines there is nothing to pay fees on.
+    assert_eq!(book.budget().expense.estimate, Cents::ZERO);
 }

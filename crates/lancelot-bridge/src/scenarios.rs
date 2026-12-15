@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use lancelot_core::{
-    BlockerOverride, EventDetails, NumberFormat, Store, StoreError, StoreOptions, TicketBatch,
-    TierDraft, read_table,
+    BlockerOverride, ChargedPer, DomainError, EventDetails, NumberFormat, PaymentMethodDraft,
+    Store, StoreError, StoreOptions, TicketBatch, TierDraft, read_table,
 };
 use lancelot_service::Service;
 use lancelot_service::api::ApiError;
@@ -56,11 +56,10 @@ fn example(path: &Path, name: &str) -> Result<Store, ApiError> {
     Ok(store)
 }
 
-fn tier(name: &str, price: &str, fee_bp: u32) -> TierDraft {
+fn tier(name: &str, price: &str) -> TierDraft {
     TierDraft {
         name: name.to_owned(),
         price: eur(price),
-        fee_bp,
         quota: None,
         aliases: Vec::new(),
     }
@@ -84,14 +83,31 @@ fn no_order_ids(store: &mut Store) -> Result<(), ApiError> {
 
 fn two_imports(store: &mut Store, files: [&str; 2], columns: &[&str]) -> Result<(), ApiError> {
     for draft in [
-        tier("Early Bird", "25", 0),
-        tier("Regular", "32", 250),
-        tier("Supporter", "45", 0),
+        tier("Early Bird", "25"),
+        tier("Regular", "32"),
+        tier("Supporter", "45"),
     ] {
         store
             .change(|book| book.add_tier(draft))
             .map_err(store_error)?;
     }
+    // Regular tickets are paid by card, at 2,5 % a ticket; the rest without a fee.
+    store
+        .change(|book| {
+            let default = book
+                .ticket_settings()
+                .default_method
+                .and_then(|id| book.payment_method(id))
+                .map(|m| m.draft.clone())
+                .ok_or(DomainError::UnknownMethod)?;
+            book.add_payment_method(PaymentMethodDraft {
+                name: "Card".to_owned(),
+                fee_bp: 250,
+                charged_per: ChargedPer::Ticket,
+                ..default
+            })
+        })
+        .map_err(store_error)?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/tickets");
     for (file, day) in files.into_iter().zip([1, 8]) {
         let data =
@@ -102,9 +118,13 @@ fn two_imports(store: &mut Store, files: [&str; 2], columns: &[&str]) -> Result<
         let columns: Vec<String> = columns.iter().map(|&c| c.to_owned()).collect();
         let table = read_table(file, &data, &columns, NumberFormat::De)
             .map_err(|e| ApiError::new("scenario", e.to_string()))?;
-        store
-            .import_tickets(&TicketBatch::from_table(table), date)
-            .map_err(store_error)?;
+        let mut batch = TicketBatch::from_table(table);
+        for t in &mut batch.tickets {
+            if t.tier.eq_ignore_ascii_case("Regular") {
+                t.method = Some("Card".to_owned());
+            }
+        }
+        store.import_tickets(&batch, date).map_err(store_error)?;
     }
     Ok(())
 }

@@ -3,8 +3,8 @@ import type { BatchTicket } from "./BatchTicket";
 
 /**
  * Every ticket sold at one moment, from wherever it was read: what a ticket source hands in to
- * be imported (R-TKT-3). The core doesn't know where it came from. Only the order and the tier are
- * here, so personal data can't reach the event (R-TKT-17).
+ * be imported (R-TKT-3). The core doesn't know where it came from. Only the order, the tier and
+ * how it was paid are here, so personal data can't reach the event (R-TKT-17).
  */
 export type TicketBatch = { 
 /**

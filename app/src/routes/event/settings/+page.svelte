@@ -341,7 +341,7 @@
 </script>
 
 {#snippet deleteAccount(a: { id: number; role: unknown; balance: number })}
-	{#if !a.role && !closed && !a.balance && a.id !== event.defaultReimbursementAccount && a.id !== open.snapshot.ticketSettings.account}
+	{#if !a.role && !closed && !a.balance && a.id !== event.defaultReimbursementAccount && !open.snapshot.tickets.methods.some((m) => m.account === a.id)}
 		{#if deletingAccount === a.id}
 			<Button
 				size="sm"

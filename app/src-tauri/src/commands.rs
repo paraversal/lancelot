@@ -8,9 +8,9 @@ use lancelot_core::{
     AccountDraft, AccountId, AccountKind, AssetType, AssumptionId, AttachmentId, BlockerOverride,
     BudgetLineDraft, BudgetLineId, CancellationDraft, CancellationEdit, CancellationId, Cents,
     ChangeLogEntry, CopyChoice, CopySummary, CostCentreId, EventDetails, ImportDeletion, ImportId,
-    ImportPreview, ManualSaleDraft, ManualSaleId, Parsed, ParsedSum, Person, PluginChange,
-    ReconciliationId, Resolution, Table, TemplateSummary, TicketBatch, TicketShare, TierDraft,
-    TierId, TxnDraft, TxnId,
+    ImportPreview, ManualSaleDraft, ManualSaleId, MethodId, Parsed, ParsedSum, PaymentMethodDraft,
+    Person, PluginChange, ReconciliationId, Resolution, ShopFee, Table, TemplateSummary,
+    TicketBatch, TicketShare, TierDraft, TierId, TxnDraft, TxnId,
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -462,11 +462,45 @@ pub async fn tickets_set_enabled(state: State<'_, AppState>, enabled: bool) -> R
 }
 
 #[tauri::command]
-pub async fn ticket_account_set(
+pub async fn payment_method_add(
     state: State<'_, AppState>,
-    account: Option<AccountId>,
+    draft: PaymentMethodDraft,
 ) -> Result<OpenEvent> {
-    with(&state, |s| s.change(|b| b.set_ticket_account(account)))
+    with(&state, |s| s.change(|b| b.add_payment_method(draft)))
+}
+
+#[tauri::command]
+pub async fn payment_method_update(
+    state: State<'_, AppState>,
+    id: MethodId,
+    draft: PaymentMethodDraft,
+) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.update_payment_method(id, draft)))
+}
+
+#[tauri::command]
+pub async fn payment_method_delete(state: State<'_, AppState>, id: MethodId) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.delete_payment_method(id)))
+}
+
+#[tauri::command]
+pub async fn default_method_set(state: State<'_, AppState>, id: MethodId) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.set_default_method(id)))
+}
+
+#[tauri::command]
+pub async fn shop_fee_set(state: State<'_, AppState>, fee: ShopFee) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.set_shop_fee(fee)))
+}
+
+#[tauri::command]
+pub async fn ticket_fees_plan(state: State<'_, AppState>) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.plan_ticket_fees()))
+}
+
+#[tauri::command]
+pub async fn planned_order_size_set(state: State<'_, AppState>, size: u32) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.set_planned_order_size(size)))
 }
 
 #[tauri::command]

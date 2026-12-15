@@ -6,7 +6,7 @@ Longer-term ideas and larger changes that are not planned yet. Nothing here is c
 
 Today tickets come from a sheet, with order IDs or without, or a data source, each a plugin. Other groups may have only totals. The refactoring made tickets optional and removed the fixed main bank account, so no group is stuck with this workflow. Other sources can then follow without a redesign.
 
-**The seam already exists.** `Book::preview_import` and `Book::import_tickets` take a `TicketBatch`, which is a label, a hash and one tier per ticket, with an order ID or without. Everything after that (conflicts, generated income, statistics) knows nothing about files. A new source only has to build a `TicketBatch`.
+**The seam already exists.** `Book::preview_import` and `Book::import_tickets` take a `TicketBatch`, which is a label, a hash and one tier per ticket, with an order ID or without, and optionally how it was paid. Everything after that (conflicts, generated income, statistics) knows nothing about files. A new source only has to build a `TicketBatch`.
 
 | Source               | What it would take                                                                                              |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -38,6 +38,7 @@ Pull a payout from SumUp, Stripe or PayPal, or read its export, and book it as g
 
 - **Why:** card sales at a bar arrive days later, in batches, minus a fee. Booked net, the income is understated and the fee disappears, so the bank statement matches but the result doesn't explain itself.
 - **Reading:** a data source for providers with an API, and `readTable` for an export. Both exist.
+- **Ticket fees are already covered:** payment methods charge them on import and book them to the account the money arrives in (R-TKT-20). This plugin is for bar sales and other card income, and could check the booked ticket fees against the provider's statement.
 - **Seam:** a payout is an income and a fee expense, while `proposeEntry` opens one form. Either proposals become a queue that "Save & next" walks through, or the core gains the "income net of a fee" form from [New entry forms](#new-entry-forms). The second is simpler for the treasurer, a single entry with one receipt, but it is a change to the core.
 - **Kept:** a hash per payout in `records` scope, so pulling twice doesn't propose the same one again. No customer data: only date, gross, fee and payout ID.
 

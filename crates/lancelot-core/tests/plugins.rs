@@ -216,6 +216,7 @@ fn a_file_with_two_records_for_one_key_does_not_load() {
         budget_lines: Vec::new(),
         assumptions: Vec::new(),
         tiers: Vec::new(),
+        methods: book.payment_methods().cloned().collect(),
         imports: Vec::new(),
         manual_sales: Vec::new(),
         cancellations: Vec::new(),

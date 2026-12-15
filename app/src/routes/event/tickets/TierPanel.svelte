@@ -1,6 +1,7 @@
 <script lang="ts">
-	// One ticket tier (R-TKT-1, R-TKT-2, R-TKT-10): name, price, the platform's fee, quota and the
-	// other names the sheet uses for it. Below, what it sold and earned. A tier with imported or
+	// One ticket tier (R-TKT-1, R-TKT-2): name, price, quota and the other names the sheet uses for
+	// it. Fees belong to the payment methods: the form shows what one ticket is expected to pay, in
+	// all and per method. Below, what it sold and earned. A tier with imported or
 	// sold tickets cannot be deleted.
 	import { untrack } from 'svelte';
 	import { api, ApiError } from '#lib/api/index.ts';
@@ -10,12 +11,12 @@
 	import AmountField, { amountsRead } from '#lib/components/AmountField.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import NamesField, { withAlias } from '#lib/components/NamesField.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount } from '#lib/format.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { feeInput, parseCount, parseFee } from '#lib/tickets.ts';
-	import { ticketShare } from '#lib/tickets.svelte.ts';
+	import { expectedRate, feeOn, parseCount } from '#lib/tickets.ts';
 
 	let {
 		id,
@@ -36,28 +37,37 @@
 	// --- form state, filled once: the page remounts the panel -----------------------------
 	let name = $state('');
 	let price = $state<Cents | null>(null);
-	let fee = $state('');
 	let quota = $state('');
 	let aliases = $state<string[]>([]);
 	let alias = $state('');
 	untrack(() => {
 		name = tier?.name ?? initialName;
 		price = tier?.price ?? null;
-		fee = tier?.feeBp ? feeInput(tier.feeBp, format) : '';
 		quota = tier?.quota?.toString() ?? '';
 		aliases = [...(tier?.aliases ?? [])];
 	});
 	let priceInvalid = $state(false);
-	const values = () => JSON.stringify([name, price, priceInvalid, fee, quota, aliases, alias]);
+	const values = () => JSON.stringify([name, price, priceInvalid, quota, aliases, alias]);
 	const clean = values();
 	let confirming = $state(false);
 	let error = $state<{ field: string | null; message: string } | null>(null);
 
-	const feeBp = $derived(parseFee(fee));
-	const share = ticketShare(() =>
-		price !== null && feeBp ? { price, bp: feeBp, count: 1 } : null
-	);
-	const perTicket = $derived(share.current?.part ?? null);
+	// What one ticket at the typed price is expected to pay, as the planning figures count it.
+	const tickets = $derived(snapshot.tickets);
+	const expectedFee = $derived(price !== null && price > 0 ? feeOn(tickets.expectedFee, price) : 0);
+	const perMethod = $derived.by(() => {
+		const p = price;
+		if (p === null || p <= 0 || tickets.methods.length < 2) return [];
+		return tickets.methods.map((m) => ({
+			id: m.id,
+			name: m.name,
+			fee: feeOn(
+				expectedRate([m], snapshot.ticketSettings.shopFee, {}, tickets.feeMix.orderSize),
+				p
+			)
+		}));
+	});
+
 	const fieldError = (field: string) => (error?.field?.startsWith(field) ? error.message : null);
 	const inUse = $derived(
 		!!tier &&
@@ -65,20 +75,14 @@
 				snapshot.tickets.manualSales.some((m) => m.tier === tier.id))
 	);
 
-	function addAlias() {
-		const a = alias.trim();
-		if (a && !aliases.some((x) => x.toLowerCase() === a.toLowerCase())) aliases = [...aliases, a];
-		alias = '';
-	}
-
 	function draft(): TierDraft | null {
 		const missing = (field: string, message: string) => ((error = { field, message }), null);
 		if (price === null) return missing('price', 'enter a price');
-		if (feeBp === null) return missing('feeBp', 'enter a percentage, e.g. 2,5');
 		const q = parseCount(quota);
 		if (Number.isNaN(q)) return missing('quota', 'enter a whole number');
-		if (alias.trim()) addAlias();
-		return { name, price, feeBp, quota: q, aliases };
+		aliases = withAlias(aliases, alias);
+		alias = '';
+		return { name, price, quota: q, aliases };
 	}
 
 	async function save() {
@@ -131,7 +135,7 @@
 			{#if fieldError('name')}<span class="form-error">{fieldError('name')}</span>{/if}
 		</div>
 
-		<div class="three">
+		<div class="two">
 			<div class="form-field">
 				<AmountField
 					label="Price"
@@ -144,22 +148,6 @@
 				{#if fieldError('price')}<span class="form-error">{fieldError('price')}</span>{/if}
 			</div>
 			<div class="form-field">
-				<div class="percent">
-					<TextField
-						label="Fee"
-						value={fee}
-						oninput={(v) => (fee = v)}
-						oncommit={(v) => (fee = v ?? '')}
-					/>
-					<span class="sign">%</span>
-				</div>
-				{#if fieldError('feeBp')}
-					<span class="form-error">{fieldError('feeBp')}</span>
-				{:else if perTicket !== null}
-					<span class="hint">= {formatAmount(perTicket, format)} per ticket</span>
-				{/if}
-			</div>
-			<div class="form-field">
 				<TextField
 					label="Quota"
 					value={quota}
@@ -170,41 +158,28 @@
 			</div>
 		</div>
 
-		<div class="form-field">
-			<span class="form-label">Names in the sheet</span>
-			<div class="names" class:invalid={!!fieldError('aliases')}>
-				{#if name.trim()}<span class="chip">{name.trim()}</span>{/if}
-				{#each aliases as a, i (a)}
-					<span class="chip">
-						{a}
-						<button
-							type="button"
-							aria-label="Remove {a}"
-							onclick={() => (aliases = aliases.filter((_, j) => j !== i))}
-						>
-							<Icon name="x" size={12} />
-						</button>
-					</span>
-				{/each}
-				<input
-					aria-label="Another name in the sheet"
-					bind:value={alias}
-					onkeydown={(e) => {
-						if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
-							e.preventDefault();
-							addAlias();
-						} else if (e.key === 'Backspace' && !alias && aliases.length) {
-							aliases = aliases.slice(0, -1);
-						}
-					}}
-					onblur={addAlias}
-				/>
-			</div>
-			{#if fieldError('aliases')}<span class="form-error">{fieldError('aliases')}</span>{/if}
-		</div>
+		<NamesField {name} bind:aliases bind:alias error={fieldError('aliases')} />
 	</fieldset>
 
-	{#if error && !['name', 'price', 'feeBp', 'quota', 'aliases'].some( (f) => error?.field?.startsWith(f) )}
+	{#if price !== null && price > 0 && !priceInvalid}
+		<div class="figures" role="group" aria-label="Per ticket">
+			<div class="line">
+				<span>Expected fee per ticket</span><span
+					>{expectedFee ? formatAmount(-expectedFee, format) : '–'}</span
+				>
+			</div>
+			{#each perMethod as m (m.id)}
+				<div class="line method">
+					<span>Paid with {m.name}</span><span>{m.fee ? formatAmount(-m.fee, format) : '–'}</span>
+				</div>
+			{/each}
+			<div class="line net">
+				<span>Net per ticket</span><span>{formatAmount(price - expectedFee, format)}</span>
+			</div>
+		</div>
+	{/if}
+
+	{#if error && !['name', 'price', 'quota', 'aliases'].some((f) => error?.field?.startsWith(f))}
 		<p class="form-error">{error.message}</p>
 	{/if}
 
@@ -265,84 +240,10 @@
 </Panel>
 
 <style>
-	.three {
+	.two {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--spacing-3);
-	}
-
-	.percent {
-		position: relative;
-	}
-
-	.sign {
-		position: absolute;
-		right: 12px;
-		bottom: 10px;
-		font-size: 13px;
-		color: var(--color-ink-muted);
-		pointer-events: none;
-	}
-
-	.hint {
-		font-size: var(--type-xs);
-		color: var(--color-ink-muted);
-	}
-
-	.names {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 5px 6px;
-		border: 1px solid var(--color-rule);
-		border-radius: var(--radius-field);
-		background: var(--color-field);
-	}
-
-	.names:focus-within {
-		border-color: var(--color-ink);
-	}
-
-	.names.invalid {
-		border-color: var(--color-minus);
-	}
-
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 24px;
-		padding: 0 8px;
-		border-radius: var(--radius-sm);
-		background: var(--color-paper-sunk);
-		font-size: 13px;
-	}
-
-	.chip button {
-		display: flex;
-		padding: 0;
-		border: none;
-		background: none;
-		color: var(--color-ink-muted);
-		cursor: pointer;
-	}
-
-	.chip button:hover {
-		color: var(--color-ink);
-	}
-
-	.names input {
-		flex: 1;
-		min-width: 60px;
-		height: 24px;
-		padding: 0 4px;
-		border: none;
-		outline: none;
-		background: none;
-		font: inherit;
-		font-size: 13px;
 	}
 
 	.figures {
@@ -362,6 +263,11 @@
 
 	.line span:last-child {
 		color: var(--color-ink);
+	}
+
+	.line.method {
+		padding-left: var(--spacing-3);
+		min-height: 24px;
 	}
 
 	.unresolved {

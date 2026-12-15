@@ -23,11 +23,15 @@
 		categoryKnobs,
 		categoryValue,
 		changes,
+		feeKnob,
 		isPlanning,
 		lineChange,
 		moreOf,
 		NOTHING,
+		orderSizeOf,
+		rateOf,
 		scaledIn,
+		shareOf,
 		scaledKnobs,
 		startOf,
 		tierKnobs,
@@ -39,6 +43,7 @@
 		type Change,
 		type Scenario
 	} from './scenario';
+	import Fees from './Fees.svelte';
 	import Tier from './Tier.svelte';
 
 	let { ctx }: BudgetSectionProps = $props();
@@ -52,9 +57,20 @@
 	const budgetedTickets = $derived(
 		planning && categories.some((c) => ctx.accounts.find((a) => a.id === c.id)?.role != null)
 	);
-	const tiers = $derived(budgetedTickets ? [] : tierKnobs(ctx.tiers));
+	const tiers = $derived(budgetedTickets ? [] : tierKnobs(ctx.tiers, ctx.expectedFee));
 	const scaled = $derived(
 		scaledKnobs(ctx.budget, ctx.budgetLines, ctx.assumptions, ctx.accounts, planning)
+	);
+	// While planning, the fees follow the budget's fees on ticket income, if it plans them.
+	const plannedFees = $derived(
+		planning && ctx.budgetLines.some((l) => l.estimate.type === 'ticketFees')
+			? ctx.budget.ticketIncome
+			: null
+	);
+	const fee = $derived(
+		tiers.length || plannedFees
+			? feeKnob(ctx.feeMix, ctx.ticketOrderIds, ctx.expectedFee, ctx.feeRate, plannedFees)
+			: null
 	);
 	// A category with lines that scale moves with the assumptions; its own handle sits on top.
 	const shifted = (c: CategoryKnob): CategoryKnob => {
@@ -72,11 +88,12 @@
 	let open = $state(false);
 	let showSmall = $state(false);
 
-	const figures = $derived(bridge(forecast, tiers, categories, scenario, scaled));
+	const figures = $derived(bridge(forecast, tiers, categories, scenario, scaled, fee));
 	const change = $derived(figures.result - forecast);
-	const list = $derived(changes(tiers, categories, scenario, scaled));
+	const list = $derived(changes(tiers, categories, scenario, scaled, fee));
 	const parts = $derived<Part[]>([
 		...(tiers.length ? (['tickets'] as const) : []),
+		...(fee ? (['fees'] as const) : []),
 		...(scaled.assumptions.length ? (['assumptions'] as const) : []),
 		'income',
 		'expenses'
@@ -120,7 +137,16 @@
 		scenario = { ...scenario, [part]: { ...scenario[part], [key]: value } };
 	}
 
+	const decimal = (n: number) => (format === 'de' ? String(n).replace('.', ',') : String(n));
 	function chip(c: Change) {
+		if (c.part === 'share' && fee) {
+			const shares = fee.methods.map((m) => shareOf(fee, scenario, m.id));
+			const total = shares.reduce((n, v) => n + v, 0) || 1;
+			return fee.methods
+				.map((m, i) => `${m.name} ${decimal(Math.round((shares[i] * 1000) / total) / 10)} %`)
+				.join(' · ');
+		}
+		if (c.part === 'orders') return `${decimal(c.value / 100)} per order`;
 		if (c.part === 'more') return `${c.name} +${c.value}`;
 		if (c.part === 'price' || c.part === 'unit')
 			return `${c.name} at ${formatAmount(c.value, format)}`;
@@ -133,7 +159,7 @@
 			? colorOfCategory(c.id)
 			: c.part === 'unit'
 				? colorOfCategory(lineCategory(c.id))
-				: c.part === 'assumption'
+				: c.part === 'assumption' || c.part === 'share' || c.part === 'orders'
 					? 'var(--color-ink)'
 					: colorOfTier(c.id);
 
@@ -257,6 +283,23 @@
 							onprice={(p) => set('price', t.id, p)}
 						/>
 					{/each}
+				</section>
+			{/if}
+
+			{#if fee}
+				<section>
+					<h3 bind:this={headings.fees}>How tickets are paid</h3>
+					<Fees
+						knob={fee}
+						shares={Object.fromEntries(
+							fee.methods.map((m) => [m.id, shareOf(fee, scenario, m.id)])
+						)}
+						orderSize={orderSizeOf(fee, scenario)}
+						rate={rateOf(fee, scenario)}
+						{format}
+						onshares={(shares) => (scenario = { ...scenario, share: shares })}
+						onorders={(n) => set('orders', 0, n)}
+					/>
 				</section>
 			{/if}
 

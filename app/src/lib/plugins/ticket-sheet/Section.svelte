@@ -44,7 +44,7 @@
 		sheet = null;
 		error = null;
 		try {
-			sheet = sheetOf(await ctx.readTable(next, columnsRead(columns)), columns.orderIds);
+			sheet = sheetOf(await ctx.readTable(next, columnsRead(columns)), columns);
 		} catch (e) {
 			if (!(e instanceof Error)) throw e;
 			error = e.message;
@@ -110,7 +110,9 @@
 {:else}
 	<div class="row">
 		<button type="button" class="link" title="Columns read" onclick={showColumns}>
-			Reads {columns.tier} · {columns.orderIds ? columns.order : 'no order IDs'}
+			Reads {columns.tier} · {columns.orderIds ? columns.order : 'no order IDs'}{columns.payment
+				? ` · ${columns.payment}`
+				: ''}
 		</button>
 		<Button size="sm" icon="upload" onclick={choose}>Import sheet</Button>
 	</div>

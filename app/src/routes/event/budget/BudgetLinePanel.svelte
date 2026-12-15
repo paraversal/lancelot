@@ -1,7 +1,7 @@
 <script lang="ts">
 	// One budget line (R-BUD-1): its category, description and estimate, as an amount, as count ×
-	// unit price, or as a price per assumption such as the guests expected (R-BUD-6), and whether
-	// it is complete. Below, the receipt lines linked to it
+	// unit price, as a price per assumption such as the guests expected (R-BUD-6), or on the ticket
+	// fees category as the fees on the ticket income lines, and whether it is complete. Below, the receipt lines linked to it
 	// (R-BUD-2), each opening its transaction in the ledger.
 	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -22,6 +22,7 @@
 	import TextField from '#lib/components/TextField.svelte';
 	import { isOver } from '#lib/budget.ts';
 	import { formatAmount, formatDate } from '#lib/format.ts';
+	import { feeOnPlan, formatHundredths, methodFee } from '#lib/tickets.ts';
 	import { boxGrow, boxOpen } from '#lib/motion/effects.ts';
 	import { level } from '#lib/motion/mode.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
@@ -59,7 +60,7 @@
 		] ?? ''
 	);
 	let description = $state('');
-	let mode = $state<'amount' | 'quantity' | 'per'>('amount');
+	let mode = $state<'amount' | 'quantity' | 'per' | 'fees'>('amount');
 	let amount = $state<Cents | null>(null);
 	let quantity = $state('');
 	let unitPrice = $state<Cents | null>(null);
@@ -81,7 +82,8 @@
 			quantity = String(e.quantity);
 			unitPrice = e.unitPrice;
 			per = [...e.per];
-		} else if (e) amount = e.amount;
+		} else if (e?.type === 'ticketFees') mode = 'fees';
+		else if (e) amount = e.amount;
 	});
 	let amountInvalid = $state(false);
 	let unitPriceInvalid = $state(false);
@@ -107,13 +109,24 @@
 		mode === 'per' ? 1 : /^\d+$/.test(quantity.trim()) ? Number(quantity.trim()) : null
 	);
 	const picked = $derived(per.flatMap((id) => snapshot.assumptions.filter((a) => a.id === id)));
+	// Fees on ticket income belong to the ticket fees category, and to one line.
+	const feeCategory = $derived(
+		snapshot.accounts.find((a) => a.id === category)?.role === 'ticket_fees'
+	);
+	const feesElsewhere = $derived(
+		snapshot.budgetLines.some((b) => b.id !== line?.id && b.estimate.type === 'ticketFees')
+	);
+	const planned = $derived(snapshot.budget.ticketIncome);
+	const rate = $derived(snapshot.tickets.expectedFee);
 	// A preview: the core works out the estimate that counts.
 	const total = $derived(
-		mode === 'amount'
-			? amount
-			: count !== null && unitPrice !== null && (mode !== 'per' || picked.length)
-				? picked.reduce((n, a) => n * a.value, count) * unitPrice
-				: null
+		mode === 'fees'
+			? feeOnPlan(rate, planned.tickets, planned.gross)
+			: mode === 'amount'
+				? amount
+				: count !== null && unitPrice !== null && (mode !== 'per' || picked.length)
+					? picked.reduce((n, a) => n * a.value, count) * unitPrice
+					: null
 	);
 	// What is multiplied: the count and the assumptions' values, without the price itself. Each
 	// assumption is named, so several of them read as a product rather than a run of numbers.
@@ -124,9 +137,11 @@
 		...picked.map((a) => `${a.name} ${a.value}`)
 	]);
 	const formula = $derived(
-		count !== null && unitPrice !== null && factors.length
-			? [...factors, formatAmount(unitPrice, format)].join(' × ')
-			: ''
+		mode === 'fees'
+			? 'Expected fees'
+			: count !== null && unitPrice !== null && factors.length
+				? [...factors, formatAmount(unitPrice, format)].join(' × ')
+				: ''
 	);
 
 	const names = $derived(picked.map((a) => a.name).join(' × '));
@@ -137,7 +152,7 @@
 	let last = untrack(() => mode);
 	// The tabs' fields: the box grows around whichever set the choice shows.
 	let controls: HTMLDivElement;
-	async function changeMode(to: 'amount' | 'quantity' | 'per') {
+	async function changeMode(to: 'amount' | 'quantity' | 'per' | 'fees') {
 		error = null;
 		// Measured before the new fields are in, so the box can ease into the room they take.
 		const from = controls?.getBoundingClientRect().height ?? 0;
@@ -182,6 +197,7 @@
 		const missing = (field: string, message: string) => ((error = { field, message }), null);
 		if (category === null) return missing('category', 'choose a category');
 		const shared = { category, description, complete, costCentre: costCentre || null };
+		if (mode === 'fees') return { ...shared, estimate: { type: 'ticketFees' } };
 		if (mode === 'amount') {
 			if (amount === null) return missing('estimate', 'enter an amount');
 			return { ...shared, estimate: { type: 'amount', amount } };
@@ -195,7 +211,7 @@
 	async function save() {
 		error = null;
 		await amountsRead();
-		if (mode === 'amount' ? amountInvalid : unitPriceInvalid) return;
+		if (mode === 'amount' ? amountInvalid : mode !== 'fees' && unitPriceInvalid) return;
 		const d = draft();
 		if (!d) return;
 		try {
@@ -301,6 +317,9 @@
 							{ value: 'quantity', label: 'Count × price' },
 							...(snapshot.assumptions.length || mode === 'per'
 								? [{ value: 'per' as const, label: 'Per assumption' }]
+								: []),
+							...((feeCategory && !feesElsewhere) || mode === 'fees'
+								? [{ value: 'fees' as const, label: 'Fees on ticket income' }]
 								: [])
 						]}
 						onchange={changeMode}
@@ -308,7 +327,19 @@
 				</div>
 				<div class="method-body">
 					<div class="controls" bind:this={controls}>
-						{#if mode === 'amount'}
+						{#if mode === 'fees'}
+							<p class="fees" data-testid="ticket-fees-basis">
+								{#if planned.tickets}
+									{formatHundredths(planned.tickets, format)} tickets planned as ticket income, {formatAmount(
+										planned.gross,
+										format
+									)}, at an expected {methodFee(rate, format)} each.
+								{:else}
+									No ticket income is planned yet: the fees follow the lines of the Tickets
+									category.
+								{/if}
+							</p>
+						{:else if mode === 'amount'}
 							<AmountField
 								value={amount}
 								{format}
@@ -488,6 +519,12 @@
 		display: flex;
 		flex-direction: column;
 		gap: 10px;
+	}
+
+	.fees {
+		margin: 0;
+		color: var(--color-ink-muted);
+		font-size: var(--type-sm);
 	}
 
 	.terms {
