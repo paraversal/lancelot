@@ -471,18 +471,19 @@ describe('Mark as paid', () => {
 		next.payouts.payouts[0].iban = 'DE89370400440532013000';
 		session.update({ ...session.event!, snapshot: next });
 		render(MarkPaidPanel, { onclose: () => {} });
+		return fireEvent.click(screen.getByRole('checkbox', { name: /Anna/ }));
 	};
 	const click = () => fireEvent.click(screen.getByRole('button', { name: /^Mark as paid/ }));
 
 	it('pays on the date typed just before the click', async () => {
-		open();
+		await open();
 		const held = hold(api.parseDate);
 		await type(screen.getByLabelText('Date'), '1.7.26');
 		await saveDuringRead(held, { date: '2026-07-01' }, click);
 		expect(api.markPayoutsPaid.mock.calls[0][1]).toBe('2026-07-01');
 	});
 
-	it('records who is ticked: bank transfers from the start, other methods by choice', async () => {
+	it('records who is ticked: nobody from the start, everyone with Tick all', async () => {
 		const next = structuredClone(snapshot);
 		const [anna, malte] = next.payouts.payouts;
 		anna.iban = 'DE89370400440532013000';
@@ -490,18 +491,31 @@ describe('Mark as paid', () => {
 		session.update({ ...session.event!, snapshot: next });
 		render(MarkPaidPanel, { onclose: () => {} });
 
-		const box = (name: string) => screen.getByRole('checkbox', { name: new RegExp(name) });
-		expect((box('Anna') as HTMLInputElement).checked).toBe(true);
-		expect((box('Malte') as HTMLInputElement).checked).toBe(false);
+		const box = (name: string) =>
+			screen.getByRole('checkbox', { name: new RegExp(name) }) as HTMLInputElement;
+		expect(box('Anna').checked).toBe(false);
+		expect(box('Malte').checked).toBe(false);
+		expect(screen.getByRole('button', { name: /^Mark as paid/ })).toHaveProperty('disabled', true);
+		await fireEvent.click(box('Tick all'));
+		expect(box('Anna').checked).toBe(true);
+		expect(box('Malte').checked).toBe(true);
 		await fireEvent.click(box('Anna'));
-		await fireEvent.click(box('Malte'));
 		await click();
 		await settle();
 		expect(api.markPayoutsPaid.mock.calls[0][2]).toEqual([malte.person]);
 	});
 
+	it('copies a name, and an IBAN without its spaces', async () => {
+		const writeText = vi.fn(() => Promise.resolve());
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+		await open();
+		await fireEvent.click(screen.getByRole('button', { name: /^Copy name Anna/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Copy IBAN DE89 3704/ }));
+		expect(writeText.mock.calls).toEqual([['Anna'], ['DE89370400440532013000']]);
+	});
+
 	it('does not pay on the old date when the new one cannot be read', async () => {
-		open();
+		await open();
 		await typeUnreadableDate(screen.getByLabelText('Date'));
 		await click();
 		await settle();
@@ -566,7 +580,7 @@ describe('A conflict card', () => {
 	const click = () => fireEvent.click(screen.getByRole('button', { name: /^Resolve$/ }));
 
 	it('resolves with the date typed just before the click', async () => {
-		open();
+		await open();
 		const held = hold(api.parseDate);
 		await type(screen.getByLabelText('Date'), '1.7.26');
 		await saveDuringRead(held, { date: '2026-07-01' }, click);

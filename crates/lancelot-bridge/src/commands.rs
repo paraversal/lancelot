@@ -57,6 +57,7 @@ pub fn run(s: &mut Service, command: &str, a: &Value) -> Result<Value> {
         })),
         "settings_get" => json(Ok(s.settings())),
         "settings_set" => json(s.update_settings(arg(a, "settings")?)),
+        "themes_read" => json(Ok(lancelot_service::themes::ThemeDirs::from_env().read())),
         "recent_events" => json(Ok(s.recent_events())),
         "recent_forget" => json(s.forget_recent(&arg::<PathBuf>(a, "path")?)),
         "event_create" => {

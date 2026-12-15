@@ -14,4 +14,10 @@ backupCount: number,
  * Reduced motion (`docs/design/motion.md`): `None` follows macOS's "reduce motion",
  * `Some` overrides it.
  */
-reducedMotion: boolean | null, appearance: Appearance, };
+reducedMotion: boolean | null, appearance: Appearance, 
+/**
+ * The colour theme: `"system"` follows the global theme index (`~/.config/themes`, which
+ * mood-engine switches), `"lancelot"` keeps the app's own colours, anything else is a
+ * theme id from the index. See `themes.rs`.
+ */
+theme: string, };

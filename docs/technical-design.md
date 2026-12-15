@@ -238,13 +238,14 @@ Migrations are forward-only, numbered SQL files in `crates/lancelot-core/migrati
 
 The settings are stored as JSON in `<app data>/settings.json`, written atomically. A missing or damaged file gives the defaults, so it can never keep the app from starting:
 
-| Setting         | Default                                                                     |
-| --------------- | --------------------------------------------------------------------------- |
-| `numberFormat`  | from the OS locale: `de` for languages with a decimal comma, `en` otherwise |
-| `backupCount`   | 20 (1–100)                                                                  |
-| `reducedMotion` | follows the system until it is set                                          |
-| `appearance`    | `system`, otherwise `light` or `dark`                                       |
-| `recent`        | path, name and last opened time of the last 10 events                       |
+| Setting         | Default                                                                                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `numberFormat`  | from the OS locale: `de` for languages with a decimal comma, `en` otherwise                                                               |
+| `backupCount`   | 20 (1–100)                                                                                                                                |
+| `reducedMotion` | follows the system until it is set                                                                                                        |
+| `appearance`    | `system`, otherwise `light` or `dark`                                                                                                     |
+| `theme`         | `system`: the global theme index (`~/.config/themes`, switched by mood-engine), then Lancelot's own colours; or `lancelot`, or a theme id |
+| `recent`        | path, name and last opened time of the last 10 events                                                                                     |
 
 Event settings (name, dates, default reimbursement account) live inside the event file. Data sources have their own file beside the settings (§10).
 
