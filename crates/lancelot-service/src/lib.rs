@@ -6,6 +6,7 @@ pub mod api;
 pub mod service;
 pub mod settings;
 pub mod sources;
+pub mod themes;
 
 pub use service::Service;
 pub use settings::{AppSettings, Appearance};

@@ -24,6 +24,15 @@ pub struct AppSettings {
     pub reduced_motion: Option<bool>,
     #[serde(default)]
     pub appearance: Appearance,
+    /// The colour theme: `"system"` follows the global theme index (`~/.config/themes`, which
+    /// mood-engine switches), `"lancelot"` keeps the app's own colours, anything else is a
+    /// theme id from the index. See `themes.rs`.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+fn default_theme() -> String {
+    "system".to_owned()
 }
 
 /// Light or dark.
@@ -49,6 +58,7 @@ impl Default for AppSettings {
             backup_count: 20,
             reduced_motion: None,
             appearance: Appearance::System,
+            theme: default_theme(),
         }
     }
 }
@@ -177,6 +187,7 @@ mod tests {
         assert_eq!(file.settings.backup_count, 7);
         assert_eq!(file.settings.reduced_motion, None);
         assert_eq!(file.settings.appearance, Appearance::System);
+        assert_eq!(file.settings.theme, "system");
     }
 
     #[test]

@@ -54,6 +54,12 @@ pub async fn settings_set(
     with(&state, |s| s.update_settings(settings))
 }
 
+/// The global theme index (`~/.config/themes`), read fresh each time.
+#[tauri::command]
+pub async fn themes_read() -> lancelot_service::themes::ThemeIndex {
+    lancelot_service::themes::ThemeDirs::from_env().read()
+}
+
 #[tauri::command]
 pub async fn recent_events(state: State<'_, AppState>) -> Result<Vec<RecentEvent>> {
     with(&state, |s| Ok(s.recent_events()))

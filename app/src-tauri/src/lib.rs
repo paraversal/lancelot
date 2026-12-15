@@ -44,6 +44,26 @@ fn attachment_response(app: &tauri::AppHandle, path: &str) -> tauri::http::Respo
     }
 }
 
+/// Tells the UI when the global theme index changes (a scheme edited, a theme switched with
+/// mood-engine, …), so it re-reads it and glides to the new colours. Polls a few file stamps
+/// four times a second: cheap, and it follows edits behind the stow symlinks without the
+/// pitfalls of file watchers.
+fn watch_themes(app: tauri::AppHandle) {
+    use lancelot_service::themes::ThemeDirs;
+    std::thread::spawn(move || {
+        let dirs = ThemeDirs::from_env();
+        let mut last = dirs.fingerprint();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let now = dirs.fingerprint();
+            if now != last {
+                last = now;
+                let _ = app.emit("themes", ());
+            }
+        }
+    });
+}
+
 /// The native menu. Its own items send a `menu` event with their id to the UI; the standard
 /// items (copy, paste, quit, …) work as everywhere else.
 fn menu(app: &App) -> tauri::Result<Menu<tauri::Wry>> {
@@ -99,6 +119,7 @@ pub fn run() {
                 Box::new(tokens::Keychain),
             ))));
             app.set_menu(menu(app)?)?;
+            watch_themes(app.handle().clone());
             // The UI decides what each menu item does (see app/src/lib/shortcuts.ts).
             app.on_menu_event(|app, event| {
                 let _ = app.emit("menu", event.id().0.as_str());
@@ -113,6 +134,7 @@ pub fn run() {
             commands::app_info,
             commands::settings_get,
             commands::settings_set,
+            commands::themes_read,
             commands::recent_events,
             commands::recent_forget,
             commands::event_create,

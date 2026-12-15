@@ -30,6 +30,7 @@
 	import PluginCard from '#lib/plugins/PluginCard.svelte';
 	import { plugins } from '#lib/plugins/registry.ts';
 	import { session } from '#lib/state/session.svelte.ts';
+	import { BUILT_IN, resolveTheme, SYSTEM, themes } from '#lib/theme.svelte.ts';
 
 	// The layout only renders pages while an event is open.
 	const open = $derived(session.event!);
@@ -83,6 +84,41 @@
 			if (!session.settings) return;
 			session.settings = await api.setSettings({ ...session.settings, appearance });
 		});
+
+	const setTheme = (theme: string) =>
+		run(async () => {
+			if (!session.settings) return;
+			session.settings = await api.setSettings({ ...session.settings, theme });
+		});
+
+	// "System" follows the global theme index (switched with mood-engine), then the app's own
+	// colours; a theme picked by name brings its own light or dark.
+	const themeChoice = $derived(session.settings?.theme ?? SYSTEM);
+	const themeOptions = $derived([
+		{ value: SYSTEM, label: 'System' },
+		{ value: BUILT_IN, label: 'Lancelot' },
+		...themes.index.themes.map((t) => ({
+			value: t.id,
+			label: t.name,
+			group: t.variant === 'dark' ? 'Dark' : 'Light'
+		})),
+		// A saved theme that has since gone from the index stays visible, so the select is honest.
+		...(themeChoice !== SYSTEM &&
+		themeChoice !== BUILT_IN &&
+		!themes.index.themes.some((t) => t.id === themeChoice)
+			? [{ value: themeChoice, label: `${themeChoice} (missing)`, disabled: true }]
+			: [])
+	]);
+	const systemTheme = $derived.by(() => {
+		const appearance = session.settings?.appearance ?? 'system';
+		const dark = appearance === 'system' ? themes.dark : appearance === 'dark';
+		return resolveTheme(themes.index, SYSTEM, dark ? 'dark' : 'light')?.name ?? 'Lancelot';
+	});
+	const themePicked = $derived(
+		themeChoice !== SYSTEM &&
+			themeChoice !== BUILT_IN &&
+			themes.index.themes.some((t) => t.id === themeChoice)
+	);
 
 	const setFormat = (numberFormat: NumberFormat) =>
 		run(async () => {
@@ -626,19 +662,32 @@
 				{/if}
 				<section>
 					<h2>Display</h2>
-					<div class="labelled">
-						<span class="form-label">Appearance</span>
-						<Segmented
-							label="Appearance"
-							value={session.settings?.appearance ?? 'system'}
-							onchange={setAppearance}
-							options={[
-								{ value: 'system', label: 'System' },
-								{ value: 'light', label: 'Light' },
-								{ value: 'dark', label: 'Dark' }
-							]}
-						/>
-					</div>
+					<Select label="Theme" value={themeChoice} options={themeOptions} onchange={setTheme}>
+						{#snippet hint()}
+							{#if themeChoice === SYSTEM}
+								Now {systemTheme}. Follows the theme set for all apps, for example with mood-engine.
+							{:else if themeChoice === BUILT_IN}
+								Lancelot's own colours.
+							{:else if themePicked}
+								Its own {themes.index.themes.find((t) => t.id === themeChoice)?.variant} look.
+							{/if}
+						{/snippet}
+					</Select>
+					{#if !themePicked}
+						<div class="labelled">
+							<span class="form-label">Appearance</span>
+							<Segmented
+								label="Appearance"
+								value={session.settings?.appearance ?? 'system'}
+								onchange={setAppearance}
+								options={[
+									{ value: 'system', label: 'System' },
+									{ value: 'light', label: 'Light' },
+									{ value: 'dark', label: 'Dark' }
+								]}
+							/>
+						</div>
+					{/if}
 					<div class="labelled">
 						<span class="form-label">Numbers and dates</span>
 						<Segmented

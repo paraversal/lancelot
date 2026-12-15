@@ -22,6 +22,7 @@ import type { Cents } from './generated/Cents';
 import type { CopyChoice } from './generated/CopyChoice';
 import type { CopySummary } from './generated/CopySummary';
 import type { TemplateSummary } from './generated/TemplateSummary';
+import type { ThemeIndex } from './generated/ThemeIndex';
 import type { ReconciliationId } from './generated/ReconciliationId';
 import type { CancellationDraft } from './generated/CancellationDraft';
 import type { CancellationEdit } from './generated/CancellationEdit';
@@ -115,6 +116,8 @@ export const api = {
 
 	settings: () => call<AppSettings>('settings_get'),
 	setSettings: (settings: AppSettings) => call<AppSettings>('settings_set', { settings }),
+	/** The global theme index (`~/.config/themes`); empty when there is none. */
+	themes: () => call<ThemeIndex>('themes_read'),
 	recentEvents: () => call<RecentEvent[]>('recent_events'),
 	forgetRecent: (path: string) => call<RecentEvent[]>('recent_forget', { path }),
 
