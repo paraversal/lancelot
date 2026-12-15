@@ -203,7 +203,7 @@ Example of netting: Bob received €300 of ticket money and advanced €120 for 
 - **R-PER-3** **Person overview:** per person, the total advanced, total money held, payments made (reimbursements and repayments) and the net balance, with a drill-down to each underlying transaction and its receipts.
 - **R-PER-4** **Payout list** for the association's treasurer, exported as PDF and CSV. It includes every person with a positive net balance: reimbursement method, net amount, for a bank transfer the account holder and a suggested payment reference, and the itemised advances and held money as an optional appendix.
 - **R-PER-7** A **repayment list** of persons with a negative net balance (they owe the event), showing the amount and the target account (default: the Bank account).
-- **R-PER-5** After the payout list has been paid, the user can record the reimbursements of the people they tick in one action, from one account. Bank transfers start ticked. Someone with no method can't be included.
+- **R-PER-5** After the payout list has been paid, the user can record the reimbursements of the people they tick in one action, from one account. Nobody starts ticked, and all can be ticked or unticked at once; each name and IBAN copies on a click. Someone with no method can't be included.
 - **R-PER-6** Optional, later: export the payout list as SEPA pain.001 XML for batch upload.
 
 ### 5.8 Cost centres

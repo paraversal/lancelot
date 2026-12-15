@@ -1,8 +1,8 @@
 <script lang="ts">
 	// "Mark as paid" (R-PER-5): records the ticked reimbursements, from one account on one date, in
-	// a single step. Bank transfers start ticked. Money that left another way usually left another
-	// account, so those are a choice, and the panel can be run once per account. Repayments are
-	// not part of it.
+	// a single step. Nobody starts ticked: the list is worked through while paying, so each person
+	// is ticked once their money has left, and the panel can be run once per account. Names and
+	// IBANs copy on a click, to paste into the bank. Repayments are not part of it.
 	import { api, errorMessage } from '#lib/api/index.ts';
 	import Button from '#lib/components/Button.svelte';
 	import DateField, { datesRead } from '#lib/components/DateField.svelte';
@@ -28,12 +28,27 @@
 		snapshot.accounts.filter((a) => a.kind === 'asset').map((a) => ({ value: a.id, label: a.name }))
 	);
 
-	let ticked = $state(
-		session.event!.snapshot.payouts.payouts.filter((p) => p.iban).map((p) => p.person)
-	);
+	let ticked = $state<number[]>([]);
 	const toggle = (person: number, on: boolean) =>
 		(ticked = on ? [...ticked, person] : ticked.filter((t) => t !== person));
 	const chosen = $derived(payable.filter((p) => ticked.includes(p.person)));
+	const all = $derived(payable.length > 0 && chosen.length === payable.length);
+	const tickAll = (on: boolean) => (ticked = on ? payable.map((p) => p.person) : []);
+
+	// The last value copied shows a check for a moment. An IBAN copies without its spaces.
+	let copied = $state<string | null>(null);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	async function copy(key: string, text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+		} catch (e) {
+			error = errorMessage(e);
+			return;
+		}
+		copied = key;
+		clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => (copied = null), 1200);
+	}
 
 	let account = $state(session.event!.snapshot.event.defaultReimbursementAccount);
 	let date = $state<string | null>(new Date().toISOString().slice(0, 10));
@@ -76,24 +91,55 @@
 	}}
 />
 
+{#snippet copyable(key: string, shown: string, text: string, what: string)}
+	<button
+		type="button"
+		class="copy"
+		class:small={what === 'IBAN'}
+		title="Copy {what}"
+		aria-label="Copy {what} {shown}"
+		onclick={() => copy(key, text)}
+		>{shown}<span class="copied" class:on={copied === key}><Icon name="check" size={12} /></span
+		></button
+	>
+{/snippet}
+
 <Panel title="Mark as paid" {onclose}>
 	<div class="list">
+		{#if !paid && payable.length > 1}
+			<label class="line all">
+				<span class="who">
+					<input
+						type="checkbox"
+						checked={all}
+						indeterminate={!all && chosen.length > 0}
+						onchange={(e) => tickAll(e.currentTarget.checked)}
+					/>
+					<span class="muted">{all ? 'Untick all' : 'Tick all'}</span>
+				</span>
+			</label>
+		{/if}
 		{#each rows as p, i (p.person)}
 			<div class="line" class:done={!!paid}>
 				{#if paid}
 					<span class="who">{p.name}</span>
 				{:else}
-					<label class="who">
+					<span class="who">
 						<input
 							type="checkbox"
+							aria-label="Paid {p.name}"
 							checked={ticked.includes(p.person)}
 							onchange={(e) => toggle(p.person, e.currentTarget.checked)}
 						/>
 						<span class="name">
-							{p.name}
-							<small>{p.otherMethod ?? group(p.iban ?? '')}</small>
+							{@render copyable(`name:${p.person}`, p.name, p.name, 'name')}
+							{#if p.iban}
+								{@render copyable(`iban:${p.person}`, group(p.iban), p.iban, 'IBAN')}
+							{:else}
+								<small>{p.otherMethod}</small>
+							{/if}
 						</span>
-					</label>
+					</span>
 				{/if}
 				<span class="pay">
 					{#if paid}<span class="ok"><Check level={fx} size={14} delay={wave(fx, i)} /></span>{/if}
@@ -118,6 +164,9 @@
 		<span class="attention"><Icon name="warn" size={14} />{p.name} has no reimbursement method</span
 		>
 	{/each}
+	{#if payable.length && !paid}
+		<span class="muted">Click a name or IBAN to copy it for the bank.</span>
+	{/if}
 	{#if payable.length > 1 && !paid}
 		<span class="muted"
 			>Paid from different accounts? Tick those from one account, then repeat.</span
@@ -173,6 +222,56 @@
 		flex-direction: column;
 		min-width: 0;
 		padding: 3px 0;
+	}
+
+	.copy {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		align-self: flex-start;
+		max-width: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		overflow-wrap: anywhere;
+		cursor: copy;
+		border-radius: 3px;
+	}
+
+	.copy:hover {
+		text-decoration: underline;
+		text-decoration-color: var(--color-rule);
+		text-underline-offset: 3px;
+	}
+
+	.copy:focus-visible {
+		outline: 2px solid var(--color-ink);
+		outline-offset: 2px;
+	}
+
+	.copy.small {
+		font-size: var(--type-xs);
+		color: var(--color-ink-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.copied {
+		display: inline-flex;
+		color: var(--color-plus);
+		opacity: 0;
+		transition: opacity var(--motion-normal);
+	}
+
+	.copied.on {
+		opacity: 1;
+	}
+
+	.line.all {
+		border-bottom: 1px solid var(--color-rule);
+		cursor: pointer;
 	}
 
 	small {
