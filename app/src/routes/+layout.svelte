@@ -8,6 +8,7 @@
 	import { applyAppearance } from '#lib/appearance.ts';
 	import { motion, reduced, watchReducedMotion } from '#lib/motion/mode.svelte.ts';
 	import { installShortcuts } from '#lib/shortcuts.ts';
+	import { installTitleBar } from '#lib/titlebar.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import type { LayoutProps } from './$types';
 
@@ -27,9 +28,11 @@
 			});
 		const stopWatching = watchReducedMotion();
 		const removeShortcuts = installShortcuts();
+		const removeTitleBar = installTitleBar();
 		return () => {
 			stopWatching();
 			removeShortcuts();
+			removeTitleBar();
 		};
 	});
 

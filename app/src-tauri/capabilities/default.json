@@ -6,6 +6,8 @@
 	"permissions": [
 		"core:default",
 		"core:window:allow-set-theme",
+		"core:window:allow-start-dragging",
+		"core:window:allow-toggle-maximize",
 		"dialog:default",
 		"opener:allow-reveal-item-in-dir"
 	]

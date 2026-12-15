@@ -9,6 +9,15 @@
 	box-sizing: border-box;
 }
 
+/* Room for the traffic lights where the window has no title bar (lib/titlebar.ts). */
+:root {
+	--titlebar-inset: 0px;
+}
+
+:root[data-titlebar='overlay'] {
+	--titlebar-inset: 52px;
+}
+
 html,
 body {
 	margin: 0;

@@ -152,6 +152,8 @@
 		flex: none;
 		height: 100%;
 		padding: var(--spacing-4);
+		/* Below the traffic lights, where the window has no title bar. */
+		padding-top: max(var(--spacing-4), var(--titlebar-inset));
 		background: var(--color-paper-sunk);
 	}
 
