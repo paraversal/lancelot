@@ -1,6 +1,6 @@
 # Plan — Payment methods and ticket fees
 
-Status: draft v2 · 2026-12-15 · builds on [requirements v0.13](../requirements.md) and [technical design](../technical-design.md)
+Status: built, all five phases · 2026-12-15 · now in [requirements v0.14](../requirements.md), which counts where the two differ, and the [technical design](../technical-design.md)
 
 ## Why
 
@@ -214,6 +214,8 @@ Each phase ends with `just check` passing and the app usable.
    - Technical design: §3.2 schema, §3.4, §6.3.
    - `features.md`, the manual, the roadmap. A payment column in the association's sheet goes under the roadmap's dependencies, next to the sale date column.
    - `future.md`: the card and PayPal settlements plugin now has methods to book fees against.
+
+   Done. Writing it down turned up two places where the build differs from the decisions above, described as built: a manual sale pays no shop fee (decision 6 says every sold ticket), and the sale form starts with the last sale's method or the default, not the first method without fees.
 
 ## Settled
 

@@ -160,7 +160,7 @@ dialog img { display: block; max-width: 96vw; max-height: 96vh; cursor: zoom-out
 
 <main id="top">
 <header class="title">
-  <p class="kicker">User manual, version 1 · November 2026 · for Lancelot 0.1, a pre-release</p>
+  <p class="kicker">User manual, version 1 · December 2026 · for Lancelot 0.1, a pre-release</p>
   <h1>Lancelot</h1>
   <p class="lead">A desktop app for settling volunteer-run events: receipts, advances, reimbursements, tickets and drinks, in one file per event.</p>
 </header>
@@ -209,7 +209,7 @@ dialog img { display: block; max-width: 96vw; max-height: 96vh; cursor: zoom-out
   <tr><td><strong>Receipts</strong></td><td>Any number of files per entry, stored in the event file. Preview them, find expenses with none, and drop a file on the window to start an expense.</td></tr>
   <tr><td><strong>People</strong></td><td>One balance per person, netting what they advanced against what they hold. Reimbursement by bank transfer, with an IBAN check, or any other way. Payout list as PDF or CSV, repayment list, and marking paid who you choose in one go.</td></tr>
   <tr><td><strong>Budget</strong></td><td>Plan against actual per line, category and cost centre, with a cautious forecast of the result. Assumptions such as the number of guests that lines scale with, and a What if plugin to try other numbers against the forecast without saving them.</td></tr>
-  <tr><td><strong>Tickets</strong></td><td>Tiers with price, fee and quota. Import <code>.ods</code>, <code>.xlsx</code> or <code>.csv</code> sheets with a review of what changed. Conflicts when tickets disappear, refunds, manual sales, a sales chart and break-even.</td></tr>
+  <tr><td><strong>Tickets</strong></td><td>Tiers with price and quota, and payment methods with their fees. Import <code>.ods</code>, <code>.xlsx</code> or <code>.csv</code> sheets with a review of what changed. Conflicts when tickets disappear, refunds, manual sales, a sales chart and break-even.</td></tr>
   <tr><td><strong>Stock and sales</strong></td><td>For drinks or other goods, on commission or bought outright: billed units, the gap against what people logged, expected against collected money, and an invoice check.</td></tr>
   <tr><td><strong>Settling</strong></td><td>Cash counts, by the note and coin if you like, and bank statement checks, a list of open items, a settlement report with receipts, a CSV of all transactions, and closing the event.</td></tr>
   <tr><td><strong>Your computer</strong></td><td>Works fully offline. Light and dark appearance, two number formats and keyboard shortcuts for entering a stack of receipts.</td></tr>
@@ -302,7 +302,7 @@ pnpm tauri build --bundles app</code></pre></li>
   <li>Check the <strong>Currency</strong>. It can't be changed once the event exists. The list shows every currency, with the ones Lancelot can't handle yet greyed out under <strong>Unsupported</strong>.</li>
   <li>Click <strong>Create</strong> (<kbd>⌘↵</kbd>), then choose where to save the file.</li>
 </ol>
-<div class="note"><strong>Done this before?</strong><p>Under <strong>Template</strong>, choose an earlier event. The new event copies its accounts, categories, cost centres, budget lines, people and ticket tiers, but no money. It also takes that event's currency, because its prices and budget are in it. The two files stay independent afterwards.</p></div>
+<div class="note"><strong>Done this before?</strong><p>Under <strong>Template</strong>, choose an earlier event. The new event copies its accounts, categories, cost centres, budget lines, people, ticket tiers, payment methods and the shop fee, but no money. It also takes that event's currency, because its prices and budget are in it. The two files stay independent afterwards.</p></div>
 <figure>
   <a href="images/overview-empty.png"><img src="images/overview-empty.png" width="1280" height="800" loading="lazy" alt="The Overview of a new event, with everything at zero and one open item: Cash box not counted."></a>
   <figcaption>A new event. “Cash box not counted” stays open until you enter the closing count at the end, so don't worry about it yet.</figcaption>
@@ -356,6 +356,9 @@ pnpm tauri build --bundles app</code></pre></li>
 </ol>
 <p>An assumption can only be deleted while no line uses it.</p>
 
+<h3>Plan the ticket fees</h3>
+<p>If you plan ticket income and your <a href="#tickets">payment methods</a> have fees, you don't have to estimate the fees by hand. Click <strong>Plan fees on ticket income</strong> below the table. It adds a line on the Ticket fees category whose estimate is <strong>Fees on ticket income</strong>: the expected fee on every ticket your income lines plan for, so it follows them and your assumptions. A line planned as an amount, not a count × price, is turned into a number of tickets using the average price of your tiers.</p>
+
 <h3>Try ideas with What if</h3>
 <p>The <strong>What if</strong> plugin sits above the table. Folded, it shows the result your ideas lead to. Click <strong>Adjust</strong> to open it. A bridge shows how the forecast becomes that result, through assumptions, income and expenses. While nothing is booked or sold yet, it starts from the plan instead, with ticket income as budgeted. <strong>Nothing in it is saved</strong>, and nothing reaches the ledger.</p>
 <figure>
@@ -366,6 +369,7 @@ pnpm tauri build --bundles app</code></pre></li>
   <li><strong>Tickets:</strong> each tier is a row of its places. Click a free one to sell up to it, and use the steppers to change the count and the price of the tickets still to sell. A count moves by one; a price moves by a round step that grows with it — a few cents on a cheap ticket, one euro on an expensive one.</li>
   <li><strong>Assumptions:</strong> each is a slider, with the lines that scale with it below and their unit prices, which you can step or click to type.</li>
   <li><strong>Categories:</strong> each is a bar on one shared scale. Drag it to a new figure, or click the figure to type one. It can't go below what's already booked.</li>
+  <li><strong>Fees:</strong> with several payment methods, sliders for their shares, and where a fixed fee is charged per order, one for the tickets per order. What that saves or costs is its own bar.</li>
 </ul>
 <p>Each change shows as a chip. Click its × to undo that change alone, or <strong>Reset</strong> to undo them all.</p>
 
@@ -489,23 +493,45 @@ pnpm tauri build --bundles app</code></pre></li>
 <h3>Create your tiers</h3>
 <ol class="steps">
   <li>On <strong>Tickets</strong>, click <strong>+ Tier</strong>.</li>
-  <li>Enter the <strong>Name</strong> and <strong>Price</strong>. <strong>Fee</strong> is the platform's percentage, and <strong>Quota</strong> the number of places. Both are optional.</li>
+  <li>Enter the <strong>Name</strong> and <strong>Price</strong>. <strong>Quota</strong>, the number of places, is optional. The panel shows the fee to expect on a ticket and what is left of its price.</li>
   <li>Under <strong>Names in the sheet</strong>, add any other spelling your ticket sheet uses for this tier.</li>
   <li>Click <strong>Save</strong>.</li>
 </ol>
 <figure>
   <a href="images/tier.png"><img src="images/tier.png" width="1280" height="800" loading="lazy" alt="The new tier panel for Early Bird, at 25 euros with a quota of 50."></a>
-  <figcaption>A tier. The ticket screenshots use a second made-up event, New Festival.</figcaption>
+  <figcaption>A tier, with the fee expected on each ticket. The ticket screenshots use a second made-up event, New Festival.</figcaption>
 </figure>
 
+<h3>Say how tickets are paid</h3>
+<p>Fees depend on how a ticket was paid, not on which ticket it is, and each way of paying puts the money somewhere else. So they belong to <strong>payment methods</strong>, listed below the tiers. Every event has at least one. It starts as <code>Default</code>, without fees, and the <strong>default</strong> method is used for every ticket whose sheet row names none.</p>
+<p><strong>If your sheet doesn't say how people paid</strong>, open the default method and enter the fees of the way they mostly did, such as PayPal's.</p>
+<ol class="steps">
+  <li>On <strong>Tickets</strong>, under <strong>Payment methods</strong>, open a method or click <strong>+ Payment method</strong>.</li>
+  <li>Enter a <strong>Name</strong> and, under <strong>Names in the sheet</strong>, any other word your sheet uses for it.</li>
+  <li>Enter the <strong>Fixed fee</strong> and the <strong>Percentage</strong>, such as <code>0,39</code> and <code>2,99</code>. Leave both at 0 for a bank transfer.</li>
+  <li>Under <strong>Charged</strong>, choose <strong>Once per order</strong>, as PayPal does, or <strong>Per ticket</strong>.</li>
+  <li>Choose where its money arrives under <strong>Money arrives in</strong>, such as a PayPal balance that you added as an account in Settings.</li>
+  <li>Click <strong>Save</strong>.</li>
+</ol>
+<figure>
+  <a href="images/payment-method.png"><img src="images/payment-method.png" width="1280" height="800" loading="lazy" alt="The payment method panel for PayPal: a fixed fee of 0,39 euros, 2,99 percent, charged once per order, the money arriving in the bank account, and the default ticked."></a>
+  <figcaption>PayPal as the default method. The default can't be deleted, and nor can a method something was paid with.</figcaption>
+</figure>
+<p>Two more rows sit under the methods:</p>
+<ul>
+  <li><strong>Shop fee</strong>, for a ticket shop that keeps something of every ticket on top of the payment fee. It applies to tickets from the sheet, not to manual sales, and is 0 unless you set it.</li>
+  <li><strong>Expected fee</strong>, what one more ticket is likely to cost in fees. Before anything sells, open it to enter each method's expected <strong>share</strong> and the <strong>Tickets per order</strong>. Once tickets have sold, it follows what actually sold.</li>
+</ul>
+<div class="note"><strong>Without order IDs, every ticket is a payment</strong><p>A fee charged once per order is then booked on every ticket, so the booked fees can come out higher than your provider's statement. Fees are never refunded, so a cancelled ticket keeps its fee.</p></div>
+
 <h3>Import a ticket sheet</h3>
-<p>The sheet needs one row per ticket, with a column for the tier and, usually, one for the order ID. By default these are called <code>Ticket</code> and <code>Order ID</code>. Click <strong>Reads Ticket · Order ID</strong> to change the names. Lancelot reads only those columns, so names and email addresses in the file are never stored.</p>
+<p>The sheet needs one row per ticket, with a column for the tier and, usually, one for the order ID. By default these are called <code>Ticket</code> and <code>Order ID</code>. Click <strong>Reads Ticket · Order ID</strong> to change the names. If your sheet has a column saying how each ticket was paid, enter its name there too, under <strong>payment, optional</strong>. Lancelot reads only those columns, so names and email addresses in the file are never stored.</p>
 <p>If your sheet has no order IDs, untick <strong>Rows have an order ID</strong> in the same panel before the first import. Lancelot then counts tickets per tier. You can only change this while the event has no imports, because every import has to be the same kind.</p>
 <div class="note"><strong>Without order IDs, Lancelot sees less</strong><p>A tier with fewer tickets than before still becomes a conflict. But if one ticket is cancelled and another of the same tier is sold between two imports, the count stays the same and nothing shows. Import often, and record cancellations you know about with <strong>+ Cancellation</strong>.</p></div>
 <ol class="steps">
   <li>Click <strong>Import sheet</strong> and choose an <code>.ods</code>, <code>.xlsx</code> or <code>.csv</code> file, or drop it on the page.</li>
   <li>If rows can't be read, they're listed first. Fix the file, or continue with <strong>Review import</strong>.</li>
-  <li>Choose where the money arrives under <strong>Money arrives in</strong>.</li>
+  <li>Check where the money arrives under <strong>Money arrives in</strong>, one for each payment method in the sheet.</li>
   <li>Set the <strong>Snapshot date</strong> to the date the sheet was exported. These dates build your sales chart.</li>
   <li>Check the changes, then click <strong>Import</strong>.</li>
 </ol>
@@ -513,12 +539,13 @@ pnpm tauri build --bundles app</code></pre></li>
   <a href="images/sheet-problems.png"><img src="images/sheet-problems.png" width="1280" height="800" loading="lazy" alt="The Ticket sheet panel listing one row that could not be read because it has no order ID."></a>
   <figcaption>Rows are never skipped silently. This one has no order ID.</figcaption>
 </figure>
-<p>If a tier name in the sheet matches nothing, the import is blocked until you map it. Choose <strong>Alias of…</strong> if it's another name for an existing tier, or <strong>New tier</strong> if it isn't. Lancelot remembers the mapping.</p>
+<p>If a tier name in the sheet matches nothing, the import is blocked until you map it. Choose <strong>Alias of…</strong> if it's another name for an existing tier, or <strong>New tier</strong> if it isn't. Lancelot remembers the mapping. An unknown payment value works the same way, with <strong>Another name of…</strong> or <strong>New method</strong>.</p>
+<p>All tickets of an order have to be paid the same way, and without order IDs all tickets of a tier. Otherwise the import is blocked and lists them under <strong>Paid two ways</strong>. Fix the sheet and import it again.</p>
 <figure>
   <a href="images/import-unknown.png"><img src="images/import-unknown.png" width="1280" height="800" loading="lazy" alt="The Review import panel with an unknown tier called Supporter, and the Import button disabled."></a>
   <figcaption>“Supporter” isn't a tier yet, so Import stays disabled.</figcaption>
 </figure>
-<p>Import each new sheet as sales go on. Each one replaces the last, and the review shows what changed. The income is generated for you, per tier, with fees as their own line. If you import an older sheet, it only adds to the chart.</p>
+<p>Import each new sheet as sales go on. Each one replaces the last, and the review shows what changed. The income is generated for you, one entry per payment method, with its fees as their own line. If you import an older sheet, it only adds to the chart.</p>
 
 <h3>Resolve conflicts</h3>
 <p>When a ticket that was in the last sheet is gone from the new one, Lancelot won't guess why. It creates a <strong>conflict</strong> and shows a badge in the sidebar. Until it's resolved, that ticket counts as not sold.</p>
@@ -532,7 +559,7 @@ pnpm tauri build --bundles app</code></pre></li>
 </figure>
 <p>For each one, choose:</p>
 <ul>
-  <li><strong>Refund</strong> if the ticket was really cancelled. Enter the percentage refunded, from 0 to 100, the date and who paid. The event keeps the rest. Platform fees aren't refunded.</li>
+  <li><strong>Refund</strong> if the ticket was really cancelled. Enter the percentage refunded, from 0 to 100, the date and who paid, which starts as the account the order's payment arrived in. The event keeps the rest. Fees aren't refunded.</li>
   <li><strong>Correction</strong> if it was never really sold, such as a mistake in the sheet. There's no income and no refund.</li>
   <li><strong>Confirm</strong>, offered when it matches a cancellation you already recorded by hand.</li>
 </ul>
@@ -544,7 +571,7 @@ pnpm tauri build --bundles app</code></pre></li>
 
 <h3>Manual sales and cancellations</h3>
 <ul>
-  <li><strong>Manual sale</strong> is for tickets sold outside the regular channels. Enter the tier, the count, who received the money, the date and an optional reference. If a person received it, it shows up in their balance.</li>
+  <li><strong>Manual sale</strong> is for tickets sold outside the regular channels. Enter the tier, the count, who received the money, how it was paid under <strong>Paid with</strong>, the date and an optional reference. The method only sets the fee: the money goes to whoever you say received it. If a person received it, it shows up in their balance.</li>
   <li><strong>+ Cancellation</strong> records a cancellation without waiting for the sheet to change, on an order ID, a tier of the sheet when it has no order IDs, or a manual sale. If the order disappears later, the conflict offers to match it, so nothing counts twice.</li>
 </ul>
 <figure>
@@ -782,6 +809,8 @@ pnpm tauri build --bundles app</code></pre></li>
 <p>Look for a field marked in red. For a split, check that the counter reads <strong>0,00 € left</strong>.</p>
 <h3>I can't delete a person, account or tier</h3>
 <p>Something still refers to it. Only people, accounts and tiers that nothing uses can be deleted.</p>
+<h3>I can't delete a payment method</h3>
+<p>It is the default, or something was paid with it. Make another method the default, or keep it.</p>
 <h3>I can't delete an assumption</h3>
 <p>A budget line still scales with it. Change that line to another kind of estimate first.</p>
 <h3>I can't switch off tickets</h3>
@@ -797,7 +826,7 @@ pnpm tauri build --bundles app</code></pre></li>
 <div class="table-wrap"><table>
   <tr><th style="width:28%">Term</th><th>Meaning</th></tr>
   <tr><td><strong>Advance</strong></td><td>A payment from someone's private money on the event's behalf. The event now owes them.</td></tr>
-  <tr><td><strong>Alias</strong></td><td>Another name for a tier in the ticket sheet.</td></tr>
+  <tr><td><strong>Alias</strong></td><td>Another name for a tier or a payment method in the ticket sheet.</td></tr>
   <tr><td><strong>Assumption</strong></td><td>A number the budget is built on, such as the number of guests. Lines can scale with it.</td></tr>
   <tr><td><strong>Commission goods</strong></td><td>Goods taken with the right to return what's unsold. You pay only for what you keep.</td></tr>
   <tr><td><strong>Conflict</strong></td><td>A ticket that was in the last sheet and is gone from the new one, waiting for your decision.</td></tr>
@@ -805,8 +834,10 @@ pnpm tauri build --bundles app</code></pre></li>
   <tr><td><strong>Final balance</strong></td><td>Where the money is when the event closes.</td></tr>
   <tr><td><strong>Net movement</strong></td><td>Tracking only how much the event changed an account, and not its total.</td></tr>
   <tr><td><strong>Open item</strong></td><td>Something unfinished that blocks closing, until it's fixed or accepted with a note.</td></tr>
+  <tr><td><strong>Payment method</strong></td><td>A way tickets are paid, with its fee and the account the money arrives in.</td></tr>
   <tr><td><strong>Result</strong></td><td>Income minus expenses.</td></tr>
   <tr><td><strong>Settle</strong></td><td>Recording that a person's balance was paid, as a reimbursement or a repayment.</td></tr>
+  <tr><td><strong>Shop fee</strong></td><td>What a ticket shop keeps of every ticket it sells, on top of the payment fee.</td></tr>
   <tr><td><strong>Snapshot date</strong></td><td>The date an import stands for. The latest one is the current sheet.</td></tr>
   <tr><td><strong>Tally</strong></td><td>A tally mark on a paper list, worth a fixed amount.</td></tr>
   <tr><td><strong>Tier</strong></td><td>A ticket type with a fixed price, such as Early Bird.</td></tr>

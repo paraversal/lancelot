@@ -394,6 +394,16 @@ const walks = {
 		await reset('empty');
 		await goTo('/event/tickets');
 
+		// The sheet names no payment method, so the default one carries PayPal's fees.
+		await page.getByRole('button', { name: /^Default/ }).click();
+		await page.getByLabel('Name', { exact: true }).fill('PayPal');
+		await page.getByLabel('Fixed fee').fill('0,39');
+		await page.getByLabel('Percentage').fill('2,99');
+		await page.getByLabel('Percentage').blur();
+		await shot('payment-method');
+		await save();
+		await page.keyboard.press('Escape');
+
 		await page.getByRole('button', { name: 'Tier', exact: true }).click();
 		await page.getByLabel('Name', { exact: true }).fill('Early Bird');
 		await page.getByLabel('Price').fill('25');
@@ -404,7 +414,6 @@ const walks = {
 		await page.getByRole('button', { name: 'Tier', exact: true }).click();
 		await page.getByLabel('Name', { exact: true }).fill('Regular');
 		await page.getByLabel('Price').fill('32');
-		await page.getByLabel('Fee').fill('2,5');
 		await save();
 		await page.keyboard.press('Escape');
 

@@ -69,17 +69,19 @@ No real event has been run in the app yet. That is the next test on the roadmap:
 
 Optional per event, and switched off in Settings while the event has no tiers (R-TKT-19).
 
-- Tiers with a price, fee, quota and aliases (R-TKT-1, R-TKT-2, R-TKT-10).
-- Income per tier generated from the imported tickets, read-only in the ledger, with fees as their own line (R-TKT-6).
-- Every import goes through a review that shows what changed. A tier it doesn't know blocks the import until it is mapped (R-TKT-4, R-TKT-5).
+- Tiers with a price, quota and aliases (R-TKT-1, R-TKT-2).
+- Payment methods with a fixed and a percentage fee, charged per order or per ticket, the account their money arrives in and the names the sheet uses for them. One is the default, for tickets the sheet names none for. The list shows what each has cost so far and its rate at the tiers' average price (R-TKT-10, R-TKT-20).
+- A shop fee per ticket from the sheet, on top of the payment fee, 0 by default (R-TKT-20).
+- Income per payment method generated from the imported tickets, read-only in the ledger, with fees as their own line (R-TKT-6).
+- Every import goes through a review that shows what changed. A tier or payment value it doesn't know blocks the import until it is mapped, and so does an order paid two ways (R-TKT-4, R-TKT-5).
 - Each import is kept with its date, which can be changed. An import can be deleted, with a preview of what that changes (R-TKT-8).
-- Manual sales for tickets sold outside the regular channels (R-TKT-7).
+- Manual sales for tickets sold outside the regular channels, each with its payment method and that fee (R-TKT-7).
 - Sheets with or without order IDs. Without them, conflicts are found per tier, and an event's imports all have them or none do (R-TKT-3, R-TKT-12).
 - A removed ticket becomes a conflict, grouped by order, with a badge in the navigation. It is resolved as a refund of 0–100 %, a match to a cancellation, or a correction, wholly or in part (R-TKT-12, R-TKT-13, R-TKT-16).
 - Manual cancellations on an order or a manual sale, and a choice of who pays the refund (R-TKT-14, R-TKT-15).
 - A sales chart over the imports, by places or net income, against the quota (R-TKT-8).
 - Break-even: the amount missing and about how many tickets close it, overall and per tier, with the places left (R-TKT-9).
-- An expected fee per ticket, from how tickets sold so far were paid, or from each payment method's planned share and the planned tickets per order before anything sold. The tier form shows it with the net per ticket and the fee per method, and each method its rate at the tiers' average price.
+- An expected fee per ticket, from how tickets sold so far were paid, or from each payment method's planned share and the planned tickets per order before anything sold. The tier form shows it with the net per ticket and the fee per method, and break-even takes it off each price (R-TKT-9).
 - Income typed into the Tickets category by hand shows as its own line, counted in Ticket income and leading to the category in the ledger. It adds no tickets to the tiers.
 
 ## Cost centres
