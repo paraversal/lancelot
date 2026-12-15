@@ -35,7 +35,8 @@ unresolved: number,
  */
 gross: Cents, 
 /**
- * The platform's fees on the sheet's tickets. They are not refunded (R-TKT-15).
+ * The payment and shop fees on the tier's tickets, a fixed fee per order shared out over its
+ * tiers by their gross. They are not refunded (R-TKT-15).
  */
 fees: Cents, 
 /**

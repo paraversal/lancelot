@@ -35,7 +35,10 @@ use crate::{APPLICATION_ID, SCHEMA_VERSION};
 
 /// Migrations, in order. Migration `n` (1-based) brings a file to schema version `n`. Released
 /// ones are never edited (`tests/sample_file.rs`).
-const MIGRATIONS: &[&str] = &[include_str!("../../migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/0001_initial.sql"),
+    include_str!("../../migrations/0002_payment_methods.sql"),
+];
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -506,14 +509,9 @@ impl Store {
 
 /// Reads the UUID of an event file without opening it as a store, e.g. to list the backups of a
 /// file that is damaged. Fails while another store holds the file open.
-// `read_book` cannot migrate: it must not write to the other event's file.
-const _: () = assert!(
-    SCHEMA_VERSION == 1,
-    "read_book must migrate a copy of an older file"
-);
-
 /// Reads another event file without changing it or taking its lock (R-ISO-4). A file open
-/// elsewhere holds its lock and is refused as [`StoreError::AlreadyOpen`].
+/// elsewhere holds its lock and is refused as [`StoreError::AlreadyOpen`]. An older file is
+/// migrated in a temporary copy, never in place.
 pub fn read_book(path: &Path) -> Result<Book, StoreError> {
     check_header(path)?;
     let conn = Connection::open_with_flags(
@@ -540,14 +538,47 @@ pub fn read_book(path: &Path) -> Result<Book, StoreError> {
             supported: SCHEMA_VERSION,
         });
     }
-    let parts = read::parts(&conn);
+    if version < SCHEMA_VERSION {
+        return read_migrated_copy(&conn, version).map_err(|e| match e {
+            StoreError::Sqlite(inner) => busy(inner),
+            e => e,
+        });
+    }
+    read_parts(&conn)
+}
+
+fn read_parts(conn: &Connection) -> Result<Book, StoreError> {
+    let parts = read::parts(conn);
     match parts
         .map_err(|e| e.to_string())
         .and_then(|p| Book::from_parts(p).map_err(|e| e.to_string()))
     {
         Ok(book) => Ok(book),
-        Err(reason) => Err(unloadable(integrity::check(&conn)?, reason)),
+        Err(reason) => Err(unloadable(integrity::check(conn)?, reason)),
     }
+}
+
+/// Copies an older file to a temporary one, migrates that and reads it.
+fn read_migrated_copy(conn: &Connection, version: u32) -> Result<Book, StoreError> {
+    let tmp = std::env::temp_dir().join(format!(
+        "lancelot-read-{}.lancelot",
+        uuid::Uuid::new_v4().hyphenated()
+    ));
+    let target = tmp
+        .to_str()
+        .ok_or_else(|| StoreError::corrupt("temporary path is not valid UTF-8"))?
+        .to_owned();
+    let read = (|| -> Result<Book, StoreError> {
+        conn.execute("VACUUM INTO ?1", [&target])?;
+        let mut copy = Connection::open(&tmp)?;
+        configure(&copy)?;
+        migrate(&mut copy, version)?;
+        let book = read_parts(&copy);
+        copy.close().map_err(|(_, e)| e)?;
+        book
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    read
 }
 
 /// Confirms that the file now holds exactly `book`, before the write is committed. The generated
@@ -601,9 +632,28 @@ fn configure(conn: &Connection) -> Result<(), StoreError> {
 }
 
 fn migrate(conn: &mut Connection, from: u32) -> Result<(), StoreError> {
+    // Rebuilding a table that others refer to needs foreign keys off (SQLite's "making other
+    // kinds of table schema changes"). They are checked before each migration commits.
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let migrated = run_migrations(conn, from);
+    conn.pragma_update(None, "foreign_keys", true)?;
+    migrated
+}
+
+fn run_migrations(conn: &mut Connection, from: u32) -> Result<(), StoreError> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(from as usize) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
+        let broken: i64 =
+            tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })?;
+        if broken > 0 {
+            return Err(StoreError::corrupt(format!(
+                "migration {} left {broken} broken references",
+                i + 1
+            )));
+        }
         tx.pragma_update(None, "user_version", i as i64 + 1)?;
         tx.commit()?;
     }

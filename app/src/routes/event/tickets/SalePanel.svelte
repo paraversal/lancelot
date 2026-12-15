@@ -95,7 +95,10 @@
 		if (n === null || Number.isNaN(n)) return missing('count', 'enter a whole number');
 		if (destination === null) return missing('destination', 'choose who received the money');
 		if (date === null) return missing('date', 'enter a date');
-		return { tier, count: n, destination, date, reference };
+		// Phase 1 has no choice of method: a new sale is paid the default way.
+		const method = sale?.method ?? snapshot.ticketSettings.defaultMethod;
+		if (method === null) return missing('method', 'turn tickets on');
+		return { tier, count: n, destination, date, reference, method };
 	}
 
 	async function save() {

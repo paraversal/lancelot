@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 362b4392e2a3140e4d78ce8aecca2a17fb997b088f51281de156a3512834bf2f # shrinks to sheets = [[(3, 1), (3, 0)]], choices = []

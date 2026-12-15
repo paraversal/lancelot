@@ -14,6 +14,7 @@ use super::StoreError;
 use super::codec::{date_text, enum_text, timestamp_text};
 use crate::book::Book;
 use crate::model::{AttachmentId, Estimate, Origin, Txn};
+use crate::payments::ChargedPer;
 
 enum Change<'a, V> {
     Create(&'a V),
@@ -242,16 +243,19 @@ pub(crate) fn persist<'a>(
         conn.execute(
             "INSERT INTO event (id, name, starts_on, ends_on, location, notes, closed_at,
                                 default_reimbursement_account_id, closing_overrides,
-                                tickets_enabled, ticket_account_id, currency)
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                                tickets_enabled, default_method_id, currency, shop_fixed,
+                                shop_fee_bp, planned_order_size)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT (id) DO UPDATE SET
                name = excluded.name, starts_on = excluded.starts_on, ends_on = excluded.ends_on,
                location = excluded.location, notes = excluded.notes, closed_at = excluded.closed_at,
                default_reimbursement_account_id = excluded.default_reimbursement_account_id,
                closing_overrides = excluded.closing_overrides,
                tickets_enabled = excluded.tickets_enabled,
-               ticket_account_id = excluded.ticket_account_id,
-               currency = excluded.currency",
+               default_method_id = excluded.default_method_id,
+               currency = excluded.currency,
+               shop_fixed = excluded.shop_fixed, shop_fee_bp = excluded.shop_fee_bp,
+               planned_order_size = excluded.planned_order_size",
             params![
                 d.name,
                 d.starts_on.map(date_text),
@@ -262,8 +266,11 @@ pub(crate) fn persist<'a>(
                 event.default_reimbursement_account.0,
                 serde_json::to_string(&event.closing_overrides)?,
                 tickets.enabled,
-                tickets.account.map(|a| a.0),
+                tickets.default_method.map(|m| m.0),
                 enum_text(&d.currency)?,
+                tickets.shop_fee.fixed.get(),
+                tickets.shop_fee.fee_bp,
+                tickets.planned_order_size,
             ],
         )?;
         match before.map(|b| b.event()) {
@@ -393,16 +400,58 @@ pub(crate) fn persist<'a>(
         |id, t| {
             let d = &t.draft;
             conn.execute(
-                        "INSERT INTO ticket_tier (id, name, price, fee_bp, quota) VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO ticket_tier (id, name, price, quota) VALUES (?1, ?2, ?3, ?4)
                          ON CONFLICT (id) DO UPDATE SET
-                           name = excluded.name, price = excluded.price, fee_bp = excluded.fee_bp,
-                           quota = excluded.quota",
-                        params![id, d.name, d.price.get(), d.fee_bp, d.quota],
-                    )?;
+                           name = excluded.name, price = excluded.price, quota = excluded.quota",
+                params![id, d.name, d.price.get(), d.quota],
+            )?;
             conn.execute("DELETE FROM ticket_tier_alias WHERE tier_id = ?1", [id])?;
             for (position, alias) in d.aliases.iter().enumerate() {
                 conn.execute(
                     "INSERT INTO ticket_tier_alias (tier_id, position, alias) VALUES (?1, ?2, ?3)",
+                    params![id, position as i64, alias],
+                )?;
+            }
+            Ok(())
+        },
+    )?;
+
+    saved(
+        log,
+        "payment_method",
+        "DELETE FROM payment_method WHERE id = ?1",
+        before,
+        after,
+        |b| b.payment_methods().map(|m| (m.id.0, m)),
+        |id, m| {
+            let d = &m.draft;
+            conn.execute(
+                "INSERT INTO payment_method (id, name, fixed, fee_bp, charged_per, account_id, planned_bp)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (id) DO UPDATE SET
+                   name = excluded.name, fixed = excluded.fixed, fee_bp = excluded.fee_bp,
+                   charged_per = excluded.charged_per, account_id = excluded.account_id,
+                   planned_bp = excluded.planned_bp",
+                params![
+                    id,
+                    d.name,
+                    d.fixed.get(),
+                    d.fee_bp,
+                    match d.charged_per {
+                        ChargedPer::Order => "order",
+                        ChargedPer::Ticket => "ticket",
+                    },
+                    d.account.map(|a| a.0),
+                    d.planned_bp
+                ],
+            )?;
+            conn.execute(
+                "DELETE FROM payment_method_alias WHERE method_id = ?1",
+                [id],
+            )?;
+            for (position, alias) in d.aliases.iter().enumerate() {
+                conn.execute(
+                    "INSERT INTO payment_method_alias (method_id, position, alias) VALUES (?1, ?2, ?3)",
                     params![id, position as i64, alias],
                 )?;
             }
@@ -431,10 +480,11 @@ pub(crate) fn persist<'a>(
                         ],
                     )?;
                     let mut stmt = conn.prepare(
-                        "INSERT INTO ticket_import_row (import_id, order_id, tier_id, count) VALUES (?1, ?2, ?3, ?4)",
+                        "INSERT INTO ticket_import_row (import_id, order_id, tier_id, method_id, count)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
                     )?;
                     for o in &i.orders {
-                        stmt.execute(params![id, o.order, o.tier.0, o.count])?;
+                        stmt.execute(params![id, o.order, o.tier.0, o.method.0, o.count])?;
                     }
                 }
                 // Only the date of an import changes; its rows are fixed.
@@ -463,12 +513,13 @@ pub(crate) fn persist<'a>(
         |id, s| {
             let d = &s.draft;
             conn.execute(
-                        "INSERT INTO ticket_manual_sale (id, tier_id, count, destination_id, date, reference)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                        "INSERT INTO ticket_manual_sale (id, tier_id, count, method_id, destination_id, date, reference)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                          ON CONFLICT (id) DO UPDATE SET
-                           tier_id = excluded.tier_id, count = excluded.count, destination_id = excluded.destination_id,
-                           date = excluded.date, reference = excluded.reference",
-                        params![id, d.tier.0, d.count, d.destination.0, date_text(d.date), d.reference],
+                           tier_id = excluded.tier_id, count = excluded.count, method_id = excluded.method_id,
+                           destination_id = excluded.destination_id, date = excluded.date,
+                           reference = excluded.reference",
+                        params![id, d.tier.0, d.count, d.method.0, d.destination.0, date_text(d.date), d.reference],
                     )?;
             Ok(())
         },
@@ -638,6 +689,7 @@ pub(crate) fn persist<'a>(
             ("next_budget_line_id", next.budget_line),
             ("next_assumption_id", next.assumption),
             ("next_tier_id", next.tier),
+            ("next_method_id", next.method),
             ("next_import_id", next.import),
             ("next_manual_sale_id", next.manual_sale),
             ("next_cancellation_id", next.cancellation),
@@ -686,11 +738,12 @@ fn write_lines(conn: &Connection, t: &Txn) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// A transaction's origin as stored: its kind and the tier, sale or cancellation it comes from.
+/// A transaction's origin as stored: its kind and the payment method, sale or cancellation it
+/// comes from.
 fn origin_text(origin: Origin) -> (&'static str, Option<i64>) {
     match origin {
         Origin::Manual => ("manual", None),
-        Origin::TicketImport { tier } => ("ticket_import", Some(tier.0)),
+        Origin::TicketImport { method } => ("ticket_import", Some(method.0)),
         Origin::TicketSale { sale } => ("ticket_sale", Some(sale.0)),
         Origin::TicketRefund { cancellation } => ("ticket_refund", Some(cancellation.0)),
     }

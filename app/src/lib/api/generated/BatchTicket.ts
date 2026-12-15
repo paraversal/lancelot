@@ -8,4 +8,9 @@ export type BatchTicket = { tier: string,
  * The order it belongs to. A source without order IDs leaves it out on every ticket, and
  * an event's imports either all have them or none do.
  */
-order: string | null, };
+order: string | null, 
+/**
+ * How it was paid, as the source writes it. Left out or empty, the event's default payment
+ * method.
+ */
+method?: string | null, };

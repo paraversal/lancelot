@@ -1,12 +1,13 @@
 // What a scenario does to the forecast. Its figures are informational and never reach the ledger
 // or the file (technical design §10). All amounts are integer cents.
-import type { AccountView, Assumption, Budget, BudgetLine, TierFigures } from '../api';
+import type { AccountView, Assumption, Budget, BudgetLine, FeeRate, TierFigures } from '../api';
 
 export type TierKnob = {
 	id: number;
 	name: string;
 	price: number;
-	feeBp: number;
+	/** The fee expected on each ticket still to sell. */
+	fee: FeeRate;
 	quota: number | null;
 	/** Places taken against the quota. */
 	places: number;
@@ -91,16 +92,19 @@ export function stepOf(amount: number) {
 	return amount < 200 ? 10 : amount < 2000 ? 50 : 100;
 }
 
-/** What one more ticket brings in, like the core's break-even: the price minus the platform's fee. */
-export const netPrice = (price: number, feeBp: number) =>
-	price - Math.floor((price * feeBp + 5000) / 10000);
+/**
+ * What one more ticket brings in, like the core's break-even: the price minus the fee expected on
+ * it. A free ticket pays no fee.
+ */
+export const netPrice = (price: number, fee: FeeRate) =>
+	price > 0 ? price - fee.fixed - Math.floor((price * fee.feeBp + 5000) / 10000) : price;
 
-export const tierKnobs = (tiers: TierFigures[]): TierKnob[] =>
+export const tierKnobs = (tiers: TierFigures[], fee: FeeRate): TierKnob[] =>
 	tiers.map((t) => ({
 		id: t.id,
 		name: t.name,
 		price: t.price,
-		feeBp: t.feeBp,
+		fee,
 		quota: t.quota,
 		places: t.places,
 		maxMore: t.quota === null ? Math.max(50, t.places) : Math.max(0, t.quota - t.places),
@@ -260,9 +264,9 @@ export function bridge(
 	let prices = 0;
 	for (const t of tiers) {
 		const more = moreOf(t, s);
-		const before = netPrice(t.price, t.feeBp);
+		const before = netPrice(t.price, t.fee);
 		tickets += more * before;
-		prices += more * (netPrice(tierPrice(t, s), t.feeBp) - before);
+		prices += more * (netPrice(tierPrice(t, s), t.fee) - before);
 	}
 	let income = 0;
 	let expenses = 0;

@@ -13,6 +13,7 @@ import type { Event } from './api/generated/Event';
 import type { ManualSale } from './api/generated/ManualSale';
 import type { NumberFormat } from './api/generated/NumberFormat';
 import type { Person } from './api/generated/Person';
+import type { PaymentMethod } from './api/generated/PaymentMethod';
 import type { PluginRecord } from './api/generated/PluginRecord';
 import type { Reconciliation } from './api/generated/Reconciliation';
 import type { TicketImport } from './api/generated/TicketImport';
@@ -105,6 +106,12 @@ class Describer {
 	private percent(bp: number) {
 		const text = String(bp / 100);
 		return `${this.format === 'de' ? text.replace('.', ',') : text} %`;
+	}
+
+	/** A fixed fee and a percentage, as "0,39 € + 2,99 %"; either alone when the other is 0. */
+	private fee(fixed: number, bp: number) {
+		const parts = [fixed ? this.amount(fixed) : null, bp ? this.percent(bp) : null];
+		return parts.filter(Boolean).join(' + ') || 'None';
 	}
 
 	/** Remembers the names an entry brings, before any entry of its change is described. */
@@ -271,7 +278,24 @@ class Describer {
 					name: '',
 					fields: [
 						field('Sells tickets', yes(v.enabled)),
-						field('Account', this.named('account', v.account))
+						field('Default payment method', this.named('payment_method', v.defaultMethod)),
+						field('Shop fee', this.fee(v.shopFee.fixed, v.shopFee.feeBp)),
+						field('Tickets per order', String(v.plannedOrderSize / 100))
+					]
+				};
+			}
+			case 'payment_method': {
+				const v = value as PaymentMethod;
+				return {
+					noun: 'Payment method',
+					name: v.name,
+					fields: [
+						field('Name', v.name),
+						field('Fee', this.fee(v.fixed, v.feeBp)),
+						field('Charged', v.chargedPer === 'order' ? 'Once per order' : 'On every ticket'),
+						field('Account', this.named('account', v.account)),
+						field('Planned share', this.percent(v.plannedBp)),
+						field('Also called', v.aliases.join(', '))
 					]
 				};
 			}
@@ -283,7 +307,6 @@ class Describer {
 					fields: [
 						field('Name', v.name),
 						field('Price', this.amount(v.price)),
-						field('Fee', this.percent(v.feeBp)),
 						field('Quota', v.quota === null ? null : String(v.quota)),
 						field('Also called', v.aliases.join(', '))
 					]
@@ -304,6 +327,7 @@ class Describer {
 					name: this.named('ticket_tier', v.tier)!,
 					fields: [
 						field('Tickets', String(v.count)),
+						field('Paid with', this.named('payment_method', v.method)),
 						field('Received by', this.named('account', v.destination)),
 						field('Date', this.date(v.date)),
 						field('Reference', v.reference)

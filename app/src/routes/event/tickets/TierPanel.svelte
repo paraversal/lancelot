@@ -1,6 +1,6 @@
 <script lang="ts">
-	// One ticket tier (R-TKT-1, R-TKT-2, R-TKT-10): name, price, the platform's fee, quota and the
-	// other names the sheet uses for it. Below, what it sold and earned. A tier with imported or
+	// One ticket tier (R-TKT-1, R-TKT-2): name, price, quota and the other names the sheet uses for
+	// it. Fees belong to the payment methods. Below, what it sold and earned. A tier with imported or
 	// sold tickets cannot be deleted.
 	import { untrack } from 'svelte';
 	import { api, ApiError } from '#lib/api/index.ts';
@@ -14,8 +14,7 @@
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount } from '#lib/format.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { feeInput, parseCount, parseFee } from '#lib/tickets.ts';
-	import { ticketShare } from '#lib/tickets.svelte.ts';
+	import { parseCount } from '#lib/tickets.ts';
 
 	let {
 		id,
@@ -36,28 +35,21 @@
 	// --- form state, filled once: the page remounts the panel -----------------------------
 	let name = $state('');
 	let price = $state<Cents | null>(null);
-	let fee = $state('');
 	let quota = $state('');
 	let aliases = $state<string[]>([]);
 	let alias = $state('');
 	untrack(() => {
 		name = tier?.name ?? initialName;
 		price = tier?.price ?? null;
-		fee = tier?.feeBp ? feeInput(tier.feeBp, format) : '';
 		quota = tier?.quota?.toString() ?? '';
 		aliases = [...(tier?.aliases ?? [])];
 	});
 	let priceInvalid = $state(false);
-	const values = () => JSON.stringify([name, price, priceInvalid, fee, quota, aliases, alias]);
+	const values = () => JSON.stringify([name, price, priceInvalid, quota, aliases, alias]);
 	const clean = values();
 	let confirming = $state(false);
 	let error = $state<{ field: string | null; message: string } | null>(null);
 
-	const feeBp = $derived(parseFee(fee));
-	const share = ticketShare(() =>
-		price !== null && feeBp ? { price, bp: feeBp, count: 1 } : null
-	);
-	const perTicket = $derived(share.current?.part ?? null);
 	const fieldError = (field: string) => (error?.field?.startsWith(field) ? error.message : null);
 	const inUse = $derived(
 		!!tier &&
@@ -74,11 +66,10 @@
 	function draft(): TierDraft | null {
 		const missing = (field: string, message: string) => ((error = { field, message }), null);
 		if (price === null) return missing('price', 'enter a price');
-		if (feeBp === null) return missing('feeBp', 'enter a percentage, e.g. 2,5');
 		const q = parseCount(quota);
 		if (Number.isNaN(q)) return missing('quota', 'enter a whole number');
 		if (alias.trim()) addAlias();
-		return { name, price, feeBp, quota: q, aliases };
+		return { name, price, quota: q, aliases };
 	}
 
 	async function save() {
@@ -131,7 +122,7 @@
 			{#if fieldError('name')}<span class="form-error">{fieldError('name')}</span>{/if}
 		</div>
 
-		<div class="three">
+		<div class="two">
 			<div class="form-field">
 				<AmountField
 					label="Price"
@@ -142,22 +133,6 @@
 					oninput={(v) => (price = v)}
 				/>
 				{#if fieldError('price')}<span class="form-error">{fieldError('price')}</span>{/if}
-			</div>
-			<div class="form-field">
-				<div class="percent">
-					<TextField
-						label="Fee"
-						value={fee}
-						oninput={(v) => (fee = v)}
-						oncommit={(v) => (fee = v ?? '')}
-					/>
-					<span class="sign">%</span>
-				</div>
-				{#if fieldError('feeBp')}
-					<span class="form-error">{fieldError('feeBp')}</span>
-				{:else if perTicket !== null}
-					<span class="hint">= {formatAmount(perTicket, format)} per ticket</span>
-				{/if}
 			</div>
 			<div class="form-field">
 				<TextField
@@ -204,7 +179,7 @@
 		</div>
 	</fieldset>
 
-	{#if error && !['name', 'price', 'feeBp', 'quota', 'aliases'].some( (f) => error?.field?.startsWith(f) )}
+	{#if error && !['name', 'price', 'quota', 'aliases'].some((f) => error?.field?.startsWith(f))}
 		<p class="form-error">{error.message}</p>
 	{/if}
 
@@ -265,28 +240,10 @@
 </Panel>
 
 <style>
-	.three {
+	.two {
 		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--spacing-3);
-	}
-
-	.percent {
-		position: relative;
-	}
-
-	.sign {
-		position: absolute;
-		right: 12px;
-		bottom: 10px;
-		font-size: 13px;
-		color: var(--color-ink-muted);
-		pointer-events: none;
-	}
-
-	.hint {
-		font-size: var(--type-xs);
-		color: var(--color-ink-muted);
 	}
 
 	.names {

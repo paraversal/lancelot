@@ -16,6 +16,7 @@ pub mod integrity;
 pub mod ledger;
 pub mod model;
 pub mod money;
+pub mod payments;
 pub mod payout;
 pub mod plugin;
 pub mod sales;
@@ -46,10 +47,11 @@ pub use model::{
     Account, AccountDraft, AccountId, AccountKind, AssetType, Assumption, AssumptionId, Attachment,
     AttachmentId, BlockerOverride, BudgetLine, BudgetLineDraft, BudgetLineId, CancellationId,
     ClosingCount, CostCentre, CostCentreId, Estimate, Event, EventDetails, Flow, ImportId, Line,
-    ManualSaleId, OpenItem, Origin, Person, PluginRecordId, Reconciliation, ReconciliationId, Role,
-    TierId, Txn, TxnId, TxnKind,
+    ManualSaleId, MethodId, OpenItem, Origin, Person, PluginRecordId, Reconciliation,
+    ReconciliationId, Role, TierId, Txn, TxnId, TxnKind,
 };
 pub use money::{Cents, Currency, MoneyError};
+pub use payments::{ChargedPer, FeeRate, PaymentMethod, PaymentMethodDraft, ShopFee};
 pub use payout::{PayoutRow, Payouts, RepaymentRow, payouts, payouts_csv};
 pub use plugin::{PluginChange, PluginRecord, PluginScope};
 pub use sales::{Profitability, SalesPoint, TierBreakEven, TierSales};
@@ -62,12 +64,13 @@ pub use store::{
 pub use tickets::{
     BatchTicket, Cancellation, CancellationDraft, CancellationEdit, CancellationSource,
     CancellationView, ConflictMatch, ImportDeletion, ImportPreview, ManualSale, ManualSaleDraft,
-    NO_ORDER, OrderConflict, RefundTerms, RemovedTickets, Resolution, TicketBatch, TicketImport,
-    TicketSettings, TicketShare, TicketTotals, Tickets, Tier, TierDraft, ticket_share,
+    MethodCount, MethodFigures, NO_ORDER, OrderConflict, RefundTerms, RemovedTickets, Resolution,
+    TicketBatch, TicketImport, TicketSettings, TicketShare, TicketTotals, Tickets, Tier, TierDraft,
+    ticket_share,
 };
 
 /// Schema version written to `PRAGMA user_version` of every event file.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// SQLite `application_id` of an event file: `LNCL`.
 pub const APPLICATION_ID: u32 = u32::from_be_bytes(*b"LNCL");

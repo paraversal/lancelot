@@ -1,6 +1,8 @@
 // Ticket helpers for the Tickets page. Fees are basis points (R-TKT-10): `250` is 2,5 %. The
 // fee field takes a percentage with at most two decimals; the core checks it against the price.
 import type { EventSnapshot } from './api/generated/EventSnapshot';
+import type { MethodFigures } from './api/generated/MethodFigures';
+import type { PaymentMethodDraft } from './api/generated/PaymentMethodDraft';
 import type { NumberFormat } from './api/generated/NumberFormat';
 import type { SalesPoint } from './api/generated/SalesPoint';
 import type { TierFigures } from './api/generated/TierFigures';
@@ -11,6 +13,25 @@ import type { Tickets } from './api/generated/Tickets';
  * ID. The core keeps those under an empty order.
  */
 export const orderName = (order: string) => (order === '' ? 'Sheet' : `Order ${order}`);
+
+/** The payment method of tickets the sheet gives none for; null while tickets are off. */
+export function defaultMethod(snapshot: EventSnapshot): MethodFigures | null {
+	const id = snapshot.ticketSettings.defaultMethod;
+	return snapshot.tickets.methods.find((m) => m.id === id) ?? null;
+}
+
+/** A method's draft, to send back changed. */
+export function methodDraft(m: MethodFigures): PaymentMethodDraft {
+	return {
+		name: m.name,
+		aliases: m.aliases,
+		fixed: m.fixed,
+		feeBp: m.feeBp,
+		chargedPer: m.chargedPer,
+		account: m.account,
+		plannedBp: m.plannedBp
+	};
+}
 
 /**
  * Income typed into the Tickets category by hand. The sales don't know it, but it is in the

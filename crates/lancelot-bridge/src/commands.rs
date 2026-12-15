@@ -215,7 +215,12 @@ pub fn run(s: &mut Service, command: &str, a: &Value) -> Result<Value> {
         "tier_delete" => one(s, a, "id", Book::delete_tier),
 
         "tickets_set_enabled" => one(s, a, "enabled", Book::set_tickets_enabled),
-        "ticket_account_set" => one(s, a, "account", Book::set_ticket_account),
+        "payment_method_add" => one(s, a, "draft", Book::add_payment_method),
+        "payment_method_update" => two(s, a, ("id", "draft"), Book::update_payment_method),
+        "payment_method_delete" => one(s, a, "id", Book::delete_payment_method),
+        "default_method_set" => one(s, a, "id", Book::set_default_method),
+        "shop_fee_set" => one(s, a, "fee", Book::set_shop_fee),
+        "planned_order_size_set" => one(s, a, "size", Book::set_planned_order_size),
 
         "data_sources_get" => json(Ok(s.data_sources())),
         "data_source_set" => json(s.set_data_source(

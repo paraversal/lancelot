@@ -44,12 +44,15 @@ function open(change: (s: EventSnapshot) => void = () => {}) {
 	});
 }
 
+/** The fee expected on a ticket: 2,5 % by default, as if all paid by card. */
+const CARD = { fixed: 0, feeBp: 250 };
+const NO_FEE = { fixed: 0, feeBp: 0 };
+
 const tier = (over: Partial<TierFigures>) =>
 	({
 		id: 1,
 		name: 'Regular',
 		price: 3200,
-		feeBp: 250,
 		quota: 100,
 		places: 60,
 		...over
@@ -66,22 +69,24 @@ const kitchen = (over: Partial<CategoryKnob> = {}): CategoryKnob => {
 
 describe('A scenario', () => {
 	it('changes nothing until something moves', () => {
-		const tiers = tierKnobs(snapshot.tickets.tiers);
+		const tiers = tierKnobs(snapshot.tickets.tiers, snapshot.tickets.expectedFee);
 		const categories = categoryKnobs(snapshot.budget, snapshot.accounts);
 		expect(outcome(1000, tiers, categories, NOTHING)).toBe(1000);
 		expect(changes(tiers, categories, NOTHING)).toEqual([]);
 	});
 
 	it('sells more tickets at their price less the fee, only up to the quota', () => {
-		const [knob] = tierKnobs([tier({})]);
+		const [knob] = tierKnobs([tier({})], CARD);
 		expect(knob.maxMore).toBe(40);
-		expect(netPrice(3200, 250)).toBe(3120);
+		expect(netPrice(3200, CARD)).toBe(3120);
+		expect(netPrice(3200, { fixed: 39, feeBp: 299 })).toBe(3065);
+		expect(netPrice(0, { fixed: 39, feeBp: 299 })).toBe(0);
 		expect(outcome(0, [knob], [], { ...NOTHING, more: { 1: 10 } })).toBe(31200);
 		expect(moreOf(knob, { ...NOTHING, more: { 1: 500 } })).toBe(40);
 	});
 
 	it('prices only the tickets still to sell, and never below zero', () => {
-		const [knob] = tierKnobs([tier({ feeBp: 0 })]);
+		const [knob] = tierKnobs([tier({})], NO_FEE);
 		expect(outcome(0, [knob], [], { ...NOTHING, price: { 1: 3700 } })).toBe(0);
 		const both = { ...NOTHING, more: { 1: 2 }, price: { 1: 3700 } };
 		expect(outcome(0, [knob], [], both)).toBe(7400);
@@ -91,16 +96,16 @@ describe('A scenario', () => {
 	});
 
 	it('guesses a range for a tier without a quota, and has none for a full one', () => {
-		expect(tierKnobs([tier({ quota: null, places: 10 })])[0].maxMore).toBe(50);
-		expect(tierKnobs([tier({ quota: null, places: 80 })])[0].maxMore).toBe(80);
-		expect(tierKnobs([tier({ quota: 60 })])[0].maxMore).toBe(0);
-		expect(tierKnobs([tier({ quota: 50 })])[0].maxMore).toBe(0);
+		expect(tierKnobs([tier({ quota: null, places: 10 })], CARD)[0].maxMore).toBe(50);
+		expect(tierKnobs([tier({ quota: null, places: 80 })], CARD)[0].maxMore).toBe(80);
+		expect(tierKnobs([tier({ quota: 60 })], CARD)[0].maxMore).toBe(0);
+		expect(tierKnobs([tier({ quota: 50 })], CARD)[0].maxMore).toBe(0);
 	});
 
 	it('draws a place per ticket, and a box for several in a big tier', () => {
-		const [small] = tierKnobs([tier({})]);
+		const [small] = tierKnobs([tier({})], CARD);
 		expect(places(small, 5)).toEqual({ per: 1, boxes: 100, sold: 60, added: 5 });
-		const [big] = tierKnobs([tier({ quota: 1000, places: 400 })]);
+		const [big] = tierKnobs([tier({ quota: 1000, places: 400 })], CARD);
 		expect(places(big, 10)).toEqual({ per: 4, boxes: 250, sold: 100, added: 3 });
 	});
 
@@ -128,7 +133,7 @@ describe('A scenario', () => {
 	});
 
 	it('lists its changes, and undoes one at a time', () => {
-		const [knob] = tierKnobs([tier({})]);
+		const [knob] = tierKnobs([tier({})], CARD);
 		const s = { ...NOTHING, more: { 1: 3 }, price: { 1: 3500 }, category: { 7: 51000 } };
 		expect(changes([knob], [kitchen()], s).map((c) => [c.part, c.value])).toEqual([
 			['more', 3],
@@ -270,7 +275,7 @@ describe('The What if section', () => {
 
 	it('sells more tickets of a tier, one at a time or by place', async () => {
 		open((s) => {
-			s.tickets.tiers = [tier({ feeBp: 0, quota: 10, places: 8 })];
+			s.tickets.tiers = [tier({ quota: 10, places: 8 })];
 		});
 		render(Budget);
 		await adjust();

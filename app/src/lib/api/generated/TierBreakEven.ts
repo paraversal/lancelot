@@ -4,7 +4,7 @@ import type { TierId } from "./TierId";
 
 export type TierBreakEven = { tier: TierId, 
 /**
- * What one more ticket brings in: its price minus the platform's fee.
+ * What one more ticket brings in: its price minus the expected fee ([`Tickets::expected_fee`]).
  */
 netPrice: Cents, 
 /**

@@ -18,7 +18,7 @@
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount, todayISO } from '#lib/format.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { feeInput, orderName, parseCount, parseFee } from '#lib/tickets.ts';
+	import { defaultMethod, feeInput, orderName, parseCount, parseFee } from '#lib/tickets.ts';
 	import { ticketShare } from '#lib/tickets.svelte.ts';
 
 	let {
@@ -39,7 +39,9 @@
 	// Without order IDs, a sheet ticket is named by its tier alone.
 	const noOrderIds = $derived(tickets.orderIds === false);
 	const correction = $derived(!!current && current.terms === null);
-	const ticketAccount = $derived(snapshot.ticketSettings.account ?? 0);
+	// For an order, the core takes the account of the method it was paid with; the default
+	// method's account stands in for it here.
+	const ticketAccount = $derived(defaultMethod(snapshot)?.account ?? 0);
 	const tierName = (t: TierId) => tiers.find((x) => x.id === t)?.name ?? '';
 	const accountName = (a: AccountId) => snapshot.accounts.find((x) => x.id === a)?.name ?? '';
 	const saleLabel = (s: (typeof sales)[number]) =>

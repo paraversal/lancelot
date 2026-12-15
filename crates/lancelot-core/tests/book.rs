@@ -79,7 +79,7 @@ fn money_starts_out_at_the_first_bank_account() {
     .unwrap();
     let giro = asset(&book, "Giro");
     assert_eq!(book.event().default_reimbursement_account, giro);
-    assert_eq!(book.ticket_settings().account, Some(giro));
+    assert_eq!(default_draft(&book).account, Some(giro));
     assert!(book.account(giro).unwrap().net_movement);
     let till = book.account(asset(&book, "Till")).unwrap();
     assert_eq!(till.asset_type, Some(AssetType::Cash));
@@ -91,7 +91,7 @@ fn a_cash_account_alone_is_enough() {
     let book = start_with(&[account("Till", AssetType::Cash)]).unwrap();
     let till = asset(&book, "Till");
     assert_eq!(book.event().default_reimbursement_account, till);
-    assert_eq!(book.ticket_settings().account, Some(till));
+    assert_eq!(default_draft(&book).account, Some(till));
 }
 
 #[test]

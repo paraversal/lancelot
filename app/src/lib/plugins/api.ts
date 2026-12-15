@@ -12,6 +12,7 @@ import type { CostCentreFigures } from '../api/generated/CostCentreFigures';
 import type { Currency } from '../api/generated/Currency';
 import type { NumberFormat } from '../api/generated/NumberFormat';
 import type { PluginChange } from '../api/generated/PluginChange';
+import type { FeeRate } from '../api/generated/FeeRate';
 import type { PluginRecord } from '../api/generated/PluginRecord';
 import type { Pulled } from '../api/generated/Pulled';
 import type { Table } from '../api/generated/Table';
@@ -27,6 +28,7 @@ export type {
 	BudgetLine,
 	CostCentre,
 	CostCentreFigures,
+	FeeRate,
 	PluginChange,
 	PluginRecord,
 	Pulled,
@@ -91,6 +93,11 @@ export interface PluginContext {
 	readonly assumptions: Assumption[];
 	/** The ticket tiers with what was sold of each. No orders, so no one's purchase. */
 	readonly tiers: TierFigures[];
+	/**
+	 * The fee expected on a ticket still to sell, from the payment methods' planned shares and
+	 * fees and the shop's fee: `fixed` plus `feeBp` of the price. A free ticket pays none.
+	 */
+	readonly expectedFee: FeeRate;
 	/**
 	 * Whether the event's ticket imports have order IDs; null until one has tickets. A batch of the
 	 * other kind is refused. The orders themselves stay out of plugins.

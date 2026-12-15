@@ -1,12 +1,14 @@
 <script lang="ts">
 	// Reviewing tickets a plugin read (R-TKT-3 to R-TKT-5): what they were read from and its hash,
-	// the account the money arrives in, the day the counts stand for, tier names to map and what
-	// changes per tier since the last import. Import stays blocked while a tier name matches no tier.
+	// the account the money of each payment method arrives in, the day the counts stand for, tier
+	// names to map and what changes per tier since the last import. Import stays blocked while a
+	// tier or payment method matches nothing, or an order was paid two ways.
 	// Without tickets to review, the earlier imports and their dates.
 	import { untrack } from 'svelte';
 	import { api, ApiError } from '#lib/api/index.ts';
 	import type { ImportDeletion } from '#lib/api/generated/ImportDeletion.ts';
 	import type { ImportPreview } from '#lib/api/generated/ImportPreview.ts';
+	import type { MethodFigures } from '#lib/api/generated/MethodFigures.ts';
 	import type { TicketBatch } from '#lib/api/generated/TicketBatch.ts';
 	import type { TierId } from '#lib/api/generated/TierId.ts';
 	import { tierColor } from '#lib/colors.ts';
@@ -19,6 +21,7 @@
 	import { boxOpen } from '#lib/motion/effects.ts';
 	import { level } from '#lib/motion/mode.svelte.ts';
 	import { session } from '#lib/state/session.svelte.ts';
+	import { methodDraft } from '#lib/tickets.ts';
 
 	let {
 		batch,
@@ -36,7 +39,16 @@
 	const format = $derived(session.format);
 	const tiers = $derived(snapshot.tickets.tiers);
 	const imports = $derived(snapshot.tickets.imports);
-	const ticketAccount = $derived(snapshot.ticketSettings.account);
+	const methods = $derived(snapshot.tickets.methods);
+	// The methods these tickets are paid with; the default one until the preview says.
+	const used = $derived(
+		methods.filter((m) =>
+			preview
+				? preview.methods.some((c) => c.method === m.id && c.count > 0)
+				: m.id === snapshot.ticketSettings.defaultMethod
+		)
+	);
+	const noAccount = $derived(used.some((m) => m.account === null));
 	const assets = $derived(
 		snapshot.accounts.filter((a) => a.kind === 'asset').map((a) => ({ value: a.id, label: a.name }))
 	);
@@ -70,10 +82,15 @@
 		}
 	}
 
-	async function setAccount(account: number) {
+	async function setAccount(method: MethodFigures, account: number) {
 		error = null;
 		try {
-			await session.change(() => api.setTicketAccount(account === 0 ? null : account));
+			await session.change(() =>
+				api.updatePaymentMethod(method.id, {
+					...methodDraft(method),
+					account: account === 0 ? null : account
+				})
+			);
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			error = e.message;
@@ -89,7 +106,6 @@
 				api.updateTier(tier.id, {
 					name: tier.name,
 					price: tier.price,
-					feeBp: tier.feeBp,
 					quota: tier.quota,
 					aliases: [...tier.aliases, name]
 				})
@@ -103,11 +119,15 @@
 	}
 
 	/** Tier names to map, or tickets of the other kind than the event's imports. */
-	const blocked = (p: ImportPreview) => p.unknown.length > 0 || p.orderIdsDiffer;
+	const blocked = (p: ImportPreview) =>
+		p.unknown.length > 0 ||
+		p.unknownMethods.length > 0 ||
+		p.mixedMethods.length > 0 ||
+		p.orderIdsDiffer;
 
 	async function doImport() {
 		await datesRead();
-		if (!batch || !preview || blocked(preview) || !date || ticketAccount === null) return;
+		if (!batch || !preview || blocked(preview) || !date || noAccount) return;
 		error = null;
 		try {
 			await session.change(() => api.importTickets(batch, date!));
@@ -180,14 +200,16 @@
 		</div>
 
 		<fieldset disabled={session.closed}>
-			<Select
-				label="Money arrives in"
-				value={ticketAccount ?? 0}
-				options={ticketAccount === null
-					? [{ value: 0, label: 'Choose an account' }, ...assets]
-					: assets}
-				onchange={setAccount}
-			/>
+			{#each used as m (m.id)}
+				<Select
+					label={methods.length > 1 ? `${m.name}: money arrives in` : 'Money arrives in'}
+					value={m.account ?? 0}
+					options={m.account === null
+						? [{ value: 0, label: 'Choose an account' }, ...assets]
+						: assets}
+					onchange={(account) => setAccount(m, account)}
+				/>
+			{/each}
 
 			<div class="date">
 				<DateField
@@ -219,6 +241,33 @@
 					<span
 						>The event's imports {snapshot.tickets.orderIds ? 'have them' : 'have none'}, and every
 						import has to be the same. Delete the imports to switch.</span
+					>
+				</div>
+			{/if}
+			{#if preview.unknownMethods.length}
+				<div
+					class="problems"
+					role="alert"
+					transition:boxOpen|global={{ level: previews > 1 ? level('A7') : 'off' }}
+				>
+					<strong>Payment methods without a match</strong>
+					<span
+						>{preview.unknownMethods
+							.map((u) => `„${u.name}“ (${u.rows} ${u.rows === 1 ? 'ticket' : 'tickets'})`)
+							.join(', ')}: no payment method has this name, or calls it so.</span
+					>
+				</div>
+			{/if}
+			{#if preview.mixedMethods.length}
+				<div
+					class="problems"
+					role="alert"
+					transition:boxOpen|global={{ level: previews > 1 ? level('A7') : 'off' }}
+				>
+					<strong>Paid two ways</strong>
+					<span
+						>{preview.mixedMethods.join(', ')}: every ticket of an order, or of a tier in a sheet
+						without order IDs, has to be paid the same way.</span
 					>
 				</div>
 			{/if}
@@ -359,7 +408,7 @@
 			<Button
 				kind="primary"
 				shortcut="⌘↵"
-				disabled={!preview || blocked(preview) || !date || ticketAccount === null}
+				disabled={!preview || blocked(preview) || !date || noAccount}
 				onclick={doImport}>Import</Button
 			>
 			{#if preview?.unknown.length}

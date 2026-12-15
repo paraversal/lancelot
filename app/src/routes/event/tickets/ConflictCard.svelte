@@ -29,7 +29,8 @@
 	const tier = $derived(tickets.tiers.find((t) => t.id === removed.tier));
 	const tierName = (id: number) => tickets.tiers.find((t) => t.id === id)?.name ?? '';
 	const since = $derived(tickets.imports.findIndex((i) => i.id === removed.since) + 1);
-	const ticketAccount = $derived(snapshot.ticketSettings.account);
+	// The account of the method the order was paid with pays, unless another payer is chosen.
+	const ticketAccount = $derived(removed.payer);
 	const payers = $derived(
 		snapshot.accounts
 			.filter((a) => a.kind === 'asset' || a.kind === 'person')

@@ -28,7 +28,7 @@ describe('other ticket income', () => {
 	it('leaves out generated income', () => {
 		const txns = snapshot.txns.map((t) =>
 			t.lines.some((l) => l.account === category.id)
-				? { ...t, origin: { type: 'ticketImport' as const, tier: 1 } }
+				? { ...t, origin: { type: 'ticketImport' as const, method: 1 } }
 				: t
 		);
 		expect(otherTicketIncome({ ...snapshot, txns })).toBe(0);

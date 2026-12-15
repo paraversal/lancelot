@@ -139,6 +139,11 @@ beforeEach(() => {
 		tickets: 0,
 		tiers: [],
 		unknown: [],
+		unknownMethods: [],
+		mixedMethods: [],
+		methods: [],
+		defaulted: 0,
+		orderIdsDiffer: false,
 		removed: [],
 		problems: [],
 		receiptsLost: [],
@@ -422,13 +427,12 @@ describe('The statement panel', () => {
 /** The event with one tier, one manual sale and one cancellation of it. */
 function withTickets(change: (s: EventSnapshot) => void = () => {}) {
 	const next = structuredClone(snapshot) as any;
-	next.ticketSettings.account = 1;
+	next.tickets.methods[0].account = 1;
 	next.tickets.tiers = [
 		{
 			id: 1,
 			name: 'Early',
 			price: 2500,
-			feeBp: 0,
 			quota: null,
 			aliases: [],
 			sold: 0,

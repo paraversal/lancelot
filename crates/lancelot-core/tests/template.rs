@@ -40,11 +40,11 @@ fn last_year() -> Book {
     let tier = TierDraft {
         name: "Regular".into(),
         price: eur("20"),
-        fee_bp: 250,
         quota: Some(100),
         aliases: vec!["Normal".into()],
     };
     book.add_tier(tier).unwrap();
+    card(&mut book, 250);
     let open = book.open_items();
     let overrides = open
         .into_iter()

@@ -35,6 +35,9 @@ import type { ImportId } from './generated/ImportId';
 import type { ImportPreview } from './generated/ImportPreview';
 import type { ManualSaleDraft } from './generated/ManualSaleDraft';
 import type { ManualSaleId } from './generated/ManualSaleId';
+import type { MethodId } from './generated/MethodId';
+import type { PaymentMethodDraft } from './generated/PaymentMethodDraft';
+import type { ShopFee } from './generated/ShopFee';
 import type { OpenEvent } from './generated/OpenEvent';
 import type { PluginChange } from './generated/PluginChange';
 import type { Parsed } from './generated/Parsed';
@@ -217,8 +220,17 @@ export const api = {
 	deleteTier: (id: TierId) => call<OpenEvent>('tier_delete', { id }),
 	/** Off is refused while there are tiers. */
 	setTicketsEnabled: (enabled: boolean) => call<OpenEvent>('tickets_set_enabled', { enabled }),
-	setTicketAccount: (account: AccountId | null) =>
-		call<OpenEvent>('ticket_account_set', { account }),
+	addPaymentMethod: (draft: PaymentMethodDraft) => call<OpenEvent>('payment_method_add', { draft }),
+	/** No account is refused once tickets were imported with the method. */
+	updatePaymentMethod: (id: MethodId, draft: PaymentMethodDraft) =>
+		call<OpenEvent>('payment_method_update', { id, draft }),
+	/** Only a method that is not the default and that no import or manual sale uses. */
+	deletePaymentMethod: (id: MethodId) => call<OpenEvent>('payment_method_delete', { id }),
+	/** The method of tickets the sheet gives none for. */
+	setDefaultMethod: (id: MethodId) => call<OpenEvent>('default_method_set', { id }),
+	setShopFee: (fee: ShopFee) => call<OpenEvent>('shop_fee_set', { fee }),
+	/** Planned tickets per order, in hundredths: 150 is 1,5. */
+	setPlannedOrderSize: (size: number) => call<OpenEvent>('planned_order_size_set', { size }),
 	/** Reads a ticket sheet (path) with the event's columns; changes nothing. */
 	previewTickets: (batch: TicketBatch, date: string) =>
 		call<ImportPreview>('tickets_preview', { batch, date }),

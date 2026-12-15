@@ -131,19 +131,25 @@ fn write_the_sample() {
             b.add_cost_centre("Workshop")?;
             let float = b.add_asset("Bar float", AssetType::Cash)?;
             b.set_opening_count(float, june(12), eur("100"))?;
-            for (name, price, fee_bp, quota, aliases) in [
-                ("Early Bird", "25", 0, Some(100), vec![]),
-                ("Regular", "32", 250, None, vec!["Normal".to_owned()]),
-                ("Supporter", "45", 0, None, vec![]),
+            for (name, price, quota, aliases) in [
+                ("Early Bird", "25", Some(100), vec![]),
+                ("Regular", "32", None, vec!["Normal".to_owned()]),
+                ("Supporter", "45", None, vec![]),
             ] {
                 b.add_tier(TierDraft {
                     name: name.into(),
                     price: eur(price),
-                    fee_bp,
                     quota,
                     aliases,
                 })?;
             }
+            b.add_payment_method(PaymentMethodDraft {
+                name: "Card".into(),
+                aliases: vec!["Kreditkarte".into()],
+                fee_bp: 250,
+                charged_per: ChargedPer::Ticket,
+                ..default_draft(b)
+            })?;
             Ok::<_, DomainError>(())
         })
         .unwrap();
@@ -157,7 +163,7 @@ fn write_the_sample() {
         )
         .unwrap();
         store
-            .import_tickets(&batch(file, &data), june(day))
+            .import_tickets(&paid(batch(file, &data), "Regular", "Card"), june(day))
             .unwrap();
     }
     store
@@ -187,6 +193,7 @@ fn write_the_sample() {
             )?;
             let cash = asset(b, "Cash box");
             let sale = b.add_manual_sale(ManualSaleDraft {
+                method: default_method(b),
                 tier: regular,
                 count: 3,
                 destination: cash,
@@ -405,4 +412,84 @@ fn the_sample_can_be_worked_on() {
         store.book().ledger().result(),
         before.checked_sub(eur("10")).unwrap()
     );
+}
+
+/// Migration 0002 turns the tier fees into payment methods: Regular's 2,5 % becomes a method of its
+/// own, charged per ticket, so every figure stays what it was.
+#[test]
+fn the_sample_pays_through_methods_made_from_the_tier_fees() {
+    let dir = TempDir::new().unwrap();
+    let store = opened(&copy_of_sample(&dir));
+    let book = store.book();
+    let bank = asset(book, "Bank account");
+    let methods: Vec<_> = book
+        .payment_methods()
+        .map(|m| {
+            let d = &m.draft;
+            (
+                d.name.as_str(),
+                d.fixed,
+                d.fee_bp,
+                d.charged_per,
+                d.account,
+                d.planned_bp,
+            )
+        })
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            (
+                "No fee",
+                Cents::ZERO,
+                0,
+                ChargedPer::Order,
+                Some(bank),
+                5_000
+            ),
+            (
+                "Fee 2,5 %",
+                Cents::ZERO,
+                250,
+                ChargedPer::Ticket,
+                Some(bank),
+                5_000
+            ),
+        ]
+    );
+    let settings = book.ticket_settings();
+    let first = book.payment_methods().next().unwrap().id;
+    assert_eq!(settings.default_method, Some(first));
+    assert!(settings.shop_fee.is_zero());
+
+    // One income per method, as one per tier was before. The 2 refunded Regular tickets stay sold.
+    let incomes: Vec<_> = book
+        .txns()
+        .filter(|t| matches!(t.origin, Origin::TicketImport { .. }))
+        .map(|t| t.description.as_str())
+        .collect();
+    assert_eq!(
+        incomes,
+        [
+            "2 × Early Bird, 2 × Supporter · No fee",
+            "6 × Regular · Fee 2,5 %"
+        ]
+    );
+    assert!(
+        book.tickets()
+            .manual_sales
+            .iter()
+            .all(|s| s.sale.draft.method == first)
+    );
+}
+
+/// Reading an older file, as a template does, migrates a copy and leaves the file as it was.
+#[test]
+fn reading_an_older_file_leaves_it_untouched() {
+    let dir = TempDir::new().unwrap();
+    let path = copy_of_sample(&dir);
+    let before = std::fs::read(&path).unwrap();
+    let book = read_book(&path).unwrap();
+    assert_eq!(book.payment_methods().count(), 2);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }

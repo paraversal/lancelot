@@ -174,7 +174,7 @@
 					<div class="row head" role="row">
 						<span class="name"></span>
 						<span class="num price">Price</span>
-						<span class="num fee">Fee</span>
+						<span class="num fee">Fees</span>
 						<span class="sold">Sold</span>
 						<span class="num gross">Gross</span>
 					</div>
@@ -193,7 +193,7 @@
 								{#if t.unresolved}<span class="unresolved">−{t.unresolved} open</span>{/if}
 							</span>
 							<span class="num price">{formatAmount(t.price, format)}</span>
-							<span class="num fee">{formatFee(t.feeBp, format)}</span>
+							<span class="num fee">{t.fees ? formatAmount(-t.fees, format) : ''}</span>
 							<span class="sold">
 								<span class="count">
 									<strong>{t.places}</strong>{#if t.quota !== null}<span class="quota">

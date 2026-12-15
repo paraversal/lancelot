@@ -69,6 +69,9 @@ export function pluginContext(id: string): PluginContext {
 		get tiers() {
 			return snapshot().tickets.tiers;
 		},
+		get expectedFee() {
+			return snapshot().tickets.expectedFee;
+		},
 		get records() {
 			return snapshot().pluginRecords.filter((r) => r.plugin === id && r.key !== OFF_KEY);
 		},

@@ -12,7 +12,12 @@
   },
   "ticketSettings": {
     "enabled": true,
-    "account": 1
+    "defaultMethod": 1,
+    "shopFee": {
+      "fixed": 0,
+      "feeBp": 0
+    },
+    "plannedOrderSize": 100
   },
   "accounts": [
     {
@@ -1680,7 +1685,26 @@
     "conflicts": [],
     "orderIds": null,
     "cancellations": [],
-    "sales": []
+    "sales": [],
+    "methods": [
+      {
+        "id": 1,
+        "name": "Default",
+        "aliases": [],
+        "fixed": 0,
+        "feeBp": 0,
+        "chargedPer": "order",
+        "account": 1,
+        "plannedBp": 0,
+        "tickets": 0,
+        "gross": 0,
+        "fees": 0
+      }
+    ],
+    "expectedFee": {
+      "fixed": 0,
+      "feeBp": 0
+    }
   },
   "profitability": {
     "projected": 176500,

@@ -52,7 +52,7 @@
 	const budgetedTickets = $derived(
 		planning && categories.some((c) => ctx.accounts.find((a) => a.id === c.id)?.role != null)
 	);
-	const tiers = $derived(budgetedTickets ? [] : tierKnobs(ctx.tiers));
+	const tiers = $derived(budgetedTickets ? [] : tierKnobs(ctx.tiers, ctx.expectedFee));
 	const scaled = $derived(
 		scaledKnobs(ctx.budget, ctx.budgetLines, ctx.assumptions, ctx.accounts, planning)
 	);

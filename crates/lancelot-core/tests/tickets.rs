@@ -16,16 +16,16 @@ fn fixture(name: &str) -> (String, Vec<u8>) {
     (name.to_owned(), std::fs::read(path).unwrap())
 }
 
+/// A fixture sheet, its Regular tickets paid by card (see [`with_tiers`]).
 fn sheet(name: &str) -> TicketBatch {
     let (name, data) = fixture(name);
-    batch(&name, &data)
+    paid(batch(&name, &data), "Regular", "Card")
 }
 
-fn tier(name: &str, price: &str, fee_bp: u32) -> TierDraft {
+fn tier(name: &str, price: &str) -> TierDraft {
     TierDraft {
         name: name.into(),
         price: eur(price),
-        fee_bp,
         quota: None,
         aliases: Vec::new(),
     }
@@ -35,14 +35,18 @@ struct Tiers {
     early: TierId,
     regular: TierId,
     supporter: TierId,
+    /// What Regular tickets are paid with: 2,5 % per ticket.
+    card: MethodId,
 }
 
+/// Three tiers. Regular tickets are paid by card, at 2,5 % a ticket; the rest without a fee.
 fn with_tiers() -> (Book, Tiers) {
     let mut book = new_book();
     let tiers = Tiers {
-        early: book.add_tier(tier("Early Bird", "25", 0)).unwrap(),
-        regular: book.add_tier(tier("Regular", "32", 250)).unwrap(),
-        supporter: book.add_tier(tier("Supporter", "45", 0)).unwrap(),
+        card: card(&mut book, 250),
+        early: book.add_tier(tier("Early Bird", "25")).unwrap(),
+        regular: book.add_tier(tier("Regular", "32")).unwrap(),
+        supporter: book.add_tier(tier("Supporter", "45")).unwrap(),
     };
     (book, tiers)
 }
@@ -52,10 +56,10 @@ fn import(book: &mut Book, name: &str, day: u8) -> ImportId {
     book.import_tickets(&sheet, june(day), now()).unwrap()
 }
 
-/// The generated income of a tier.
-fn income_of(book: &Book, tier: TierId) -> Option<&Txn> {
+/// The generated income of the sheet paid with a method.
+fn income_of(book: &Book, method: MethodId) -> Option<&Txn> {
     book.txns()
-        .find(|t| t.origin == Origin::TicketImport { tier })
+        .find(|t| t.origin == Origin::TicketImport { method })
 }
 
 fn sold(book: &Book, tier: TierId) -> TicketTotals {
@@ -92,10 +96,11 @@ fn an_import_generates_ticket_income_net_of_fees() {
     let tickets = role(&book, Role::Tickets);
     let fees = role(&book, Role::TicketFees);
     assert_eq!(book.account(fees).unwrap().name, "Ticket fees");
-    let regular = income_of(&book, t.regular).unwrap();
+    let regular = income_of(&book, t.card).unwrap();
     assert_eq!(regular.kind, TxnKind::Income);
     assert_eq!(regular.date, june(1));
-    assert_eq!(regular.description, "3 × Regular");
+    // With more than one method, the description names it.
+    assert_eq!(regular.description, "3 × Regular · Card");
     let lines: Vec<_> = regular
         .lines
         .iter()
@@ -109,7 +114,10 @@ fn an_import_generates_ticket_income_net_of_fees() {
             (bank, eur("93,60"))
         ]
     );
-    assert_eq!(income_of(&book, t.early).unwrap().lines.len(), 2);
+    assert_eq!(
+        income_of(&book, default_method(&book)).unwrap().lines.len(),
+        2
+    );
 
     let ledger = book.ledger();
     assert_eq!(ledger.balance(bank), eur("188,60"));
@@ -133,7 +141,7 @@ fn an_import_generates_ticket_income_net_of_fees() {
 fn a_reimport_shows_its_changes_and_replaces_the_income() {
     let (mut book, t) = with_tiers();
     let first = import(&mut book, "import-1.ods", 1);
-    let regular_txn = income_of(&book, t.regular).unwrap().id;
+    let regular_txn = income_of(&book, t.card).unwrap().id;
 
     // R-TKT-5: the preview, per tier and per order (R-TKT-12).
     let preview = book.preview_import(&sheet("import-2.ods"), june(20));
@@ -171,7 +179,7 @@ fn a_reimport_shows_its_changes_and_replaces_the_income() {
     let second = import(&mut book, "import-2.ods", 8);
     assert_eq!(book.latest_import().unwrap().id, second);
     // Same transaction, new figures and date; removed tickets count as not sold (R-TKT-16).
-    let regular = income_of(&book, t.regular).unwrap();
+    let regular = income_of(&book, t.card).unwrap();
     assert_eq!(regular.id, regular_txn);
     assert_eq!(regular.date, june(8));
     assert_eq!(txn_amount(&regular.lines), eur("128"));
@@ -229,9 +237,9 @@ fn unknown_tiers_block_the_import_until_they_are_mapped() {
 
 #[test]
 fn ticket_income_cannot_be_changed_by_hand() {
-    let (mut book, t) = with_tiers();
+    let (mut book, _) = with_tiers();
     import(&mut book, "import-1.ods", 1);
-    let id = income_of(&book, t.early).unwrap().id;
+    let id = income_of(&book, default_method(&book)).unwrap().id;
     let entry = Entry::Income {
         destination: asset(&book, "Bank account"),
         lines: vec![split(role(&book, Role::Tickets), "60")],
@@ -247,20 +255,20 @@ fn ticket_income_cannot_be_changed_by_hand() {
 fn tiers_follow_their_price_and_cannot_be_deleted_once_used() {
     let (mut book, t) = with_tiers();
     import(&mut book, "import-1.ods", 1);
-    book.update_tier(t.early, tier("Early Bird", "20", 0))
-        .unwrap();
+    book.update_tier(t.early, tier("Early Bird", "20")).unwrap();
+    // 2 × 20 € Early Bird and 45 € Supporter, paid without a fee.
     assert_eq!(
-        txn_amount(&income_of(&book, t.early).unwrap().lines),
-        eur("40")
+        txn_amount(&income_of(&book, default_method(&book)).unwrap().lines),
+        eur("85")
     );
     assert_eq!(book.delete_tier(t.early), Err(DomainError::TierInUse));
 
-    let unused = book.add_tier(tier("Crew", "0", 0)).unwrap();
+    let unused = book.add_tier(tier("Crew", "0")).unwrap();
     book.delete_tier(unused).unwrap();
     assert!(book.tier(unused).is_none());
 
     // A free tier brings no income, but its tickets count.
-    let crew = book.add_tier(tier("Crew", "0", 0)).unwrap();
+    let crew = book.add_tier(tier("Crew", "0")).unwrap();
     let mut crew_draft = book.tier(crew).unwrap().draft.clone();
     crew_draft.aliases.push("Early Bird".into());
     assert_eq!(
@@ -272,10 +280,11 @@ fn tiers_follow_their_price_and_cannot_be_deleted_once_used() {
 #[test]
 fn manual_sales_are_income_held_by_the_person() {
     let (mut book, _) = with_tiers();
-    let reduced = book.add_tier(tier("Reduced", "18", 250)).unwrap();
+    let reduced = book.add_tier(tier("Reduced", "18")).unwrap();
     let bob = person(&mut book, "Bob");
     let sale = book
         .add_manual_sale(ManualSaleDraft {
+            method: default_method(&book),
             tier: reduced,
             count: 3,
             destination: bob,
@@ -303,6 +312,7 @@ fn manual_sales_are_income_held_by_the_person() {
     assert_eq!(book.delete_tier(reduced), Err(DomainError::TierInUse));
 
     let invalid = ManualSaleDraft {
+        method: default_method(&book),
         tier: reduced,
         count: 0,
         destination: bob,
@@ -316,6 +326,7 @@ fn manual_sales_are_income_held_by_the_person() {
         Some("count")
     );
     let a_category = ManualSaleDraft {
+        method: default_method(&book),
         count: 1,
         destination: income(&book, "General"),
         ..invalid
@@ -391,14 +402,14 @@ fn tickets_survive_saving_and_reopening() {
     let (mut store, _) =
         Store::create(&path, details, &two_accounts(), StoreOptions::default()).unwrap();
     let regular = store
-        .change(|book| book.add_tier(tier("Regular", "32", 250)))
+        .change(|book| book.add_tier(tier("Regular", "32")))
         .unwrap();
-    let mut early = tier("Early Bird", "25", 0);
+    let mut early = tier("Early Bird", "25");
     early.quota = Some(60);
     early.aliases = vec!["Frühbucher".into()];
     store.change(|book| book.add_tier(early)).unwrap();
     store
-        .change(|book| book.add_tier(tier("Supporter", "45", 0)))
+        .change(|book| book.add_tier(tier("Supporter", "45")))
         .unwrap();
     let (name, data) = fixture("import-1.ods");
     let first = store.import_tickets(&batch(&name, &data), june(1)).unwrap();
@@ -415,6 +426,7 @@ fn tickets_survive_saving_and_reopening() {
     store
         .change(|book| {
             book.add_manual_sale(ManualSaleDraft {
+                method: default_method(book),
                 tier: regular,
                 count: 2,
                 destination: anna,
@@ -453,13 +465,13 @@ fn imported_file(dir: &TempDir) -> (std::path::PathBuf, Store) {
     let (mut store, _) =
         Store::create(&path, details, &two_accounts(), StoreOptions::default()).unwrap();
     store
-        .change(|book| book.add_tier(tier("Early Bird", "25", 0)))
+        .change(|book| book.add_tier(tier("Early Bird", "25")))
         .unwrap();
     store
-        .change(|book| book.add_tier(tier("Regular", "32", 250)))
+        .change(|book| book.add_tier(tier("Regular", "32")))
         .unwrap();
     store
-        .change(|book| book.add_tier(tier("Supporter", "45", 0)))
+        .change(|book| book.add_tier(tier("Supporter", "45")))
         .unwrap();
     let (name, data) = fixture("import-1.ods");
     store.import_tickets(&batch(&name, &data), june(1)).unwrap();
@@ -676,6 +688,8 @@ mod properties {
                 .map(|(order, tier)| BatchTicket {
                     tier: names[*tier].into(),
                     order: Some(order.to_string()),
+                    // Odd orders are paid by card, the others the default way.
+                    method: (order % 2 == 1).then(|| "Card".to_owned()),
                 })
                 .collect(),
         }
@@ -688,16 +702,24 @@ mod properties {
         #[test]
         fn ticket_income_matches_the_figures(
             imports in prop::collection::vec(rows(), 1..4),
-            prices in prop::collection::vec((0i64..10_000, 0u32..2_000), 3),
+            prices in prop::collection::vec(0i64..10_000, 3),
+            fees in prop::collection::vec((0i64..100, 0u32..2_000, any::<bool>()), 2),
+            shop in (0i64..100, 0u32..500),
         ) {
             let (mut book, t) = with_tiers();
-            for (id, (price, fee_bp)) in [t.early, t.regular, t.supporter].into_iter().zip(prices) {
+            for (id, price) in [t.early, t.regular, t.supporter].into_iter().zip(prices) {
                 let mut draft = book.tier(id).unwrap().draft.clone();
                 draft.price = Cents::new(price).unwrap();
-                draft.fee_bp = fee_bp;
-                // Some fees round up to the whole price; those tiers are rejected.
-                let _ = book.update_tier(id, draft);
+                book.update_tier(id, draft).unwrap();
             }
+            for (id, (fixed, fee_bp, per_order)) in [default_method(&book), t.card].into_iter().zip(fees) {
+                let mut draft = book.payment_method(id).unwrap().draft.clone();
+                draft.fixed = Cents::new(fixed).unwrap();
+                draft.fee_bp = fee_bp;
+                draft.charged_per = if per_order { ChargedPer::Order } else { ChargedPer::Ticket };
+                book.update_payment_method(id, draft).unwrap();
+            }
+            book.set_shop_fee(ShopFee { fixed: Cents::new(shop.0).unwrap(), fee_bp: shop.1 }).unwrap();
             for (n, rows) in imports.iter().enumerate() {
                 let n = u32::try_from(n).unwrap();
                 book.import_tickets(&to_sheet(rows, n), june(1), now()).unwrap();
@@ -724,6 +746,7 @@ mod properties {
                 budget_lines: Vec::new(),
                 assumptions: Vec::new(),
                 tiers: book.tiers().cloned().collect(),
+                methods: book.payment_methods().cloned().collect(),
                 imports: book.ticket_imports().cloned().collect(),
                 manual_sales: Vec::new(),
                 cancellations: Vec::new(),
@@ -738,13 +761,25 @@ mod properties {
 
 // --- conflicts and cancellations (R-TKT-12 to R-TKT-16) ---------------------------------------
 
-/// A sheet as CSV: each `(order, tier)` is one ticket.
+/// A sheet as CSV: each `(order, tier)` is one ticket. An order with a Regular ticket is paid by
+/// card.
 fn csv_sheet(name: &str, rows: &[(&str, &str)]) -> TicketBatch {
+    let by_card: Vec<_> = rows
+        .iter()
+        .filter(|(_, tier)| *tier == "Regular")
+        .map(|(order, _)| *order)
+        .collect();
     let mut text = String::from("Order ID,Ticket\n");
     for (order, tier) in rows {
         text.push_str(&format!("{order},{tier}\n"));
     }
-    batch(name, text.as_bytes())
+    let mut batch = batch(name, text.as_bytes());
+    for t in &mut batch.tickets {
+        if by_card.contains(&t.order.as_deref().unwrap_or_default()) {
+            t.method = Some("Card".into());
+        }
+    }
+    batch
 }
 
 fn import_rows(book: &mut Book, day: u8, rows: &[(&str, &str)]) {
@@ -942,7 +977,7 @@ fn a_share_rounds_on_each_ticket_like_the_tier() {
 #[test]
 fn the_per_ticket_refund_is_rounded_then_multiplied() {
     let (mut book, _) = with_tiers();
-    let cheap = book.add_tier(tier("Cheap", "0,25", 0)).unwrap();
+    let cheap = book.add_tier(tier("Cheap", "0,25")).unwrap();
     import_rows(
         &mut book,
         1,
@@ -1105,6 +1140,7 @@ fn a_refund_on_a_manual_sale_comes_out_of_what_the_person_holds() {
     let anna = book.add_person("Anna", Person::default()).unwrap();
     let sale = book
         .add_manual_sale(ManualSaleDraft {
+            method: default_method(&book),
             tier: t.regular,
             count: 2,
             destination: anna,
@@ -1229,7 +1265,7 @@ fn cancellations_survive_saving_and_stay_out_of_the_change_log() {
     let (mut store, _) =
         Store::create(&path, details, &two_accounts(), StoreOptions::default()).unwrap();
     let regular = store
-        .change(|book| book.add_tier(tier("Regular", "32", 250)))
+        .change(|book| book.add_tier(tier("Regular", "32")))
         .unwrap();
     let rows = |rows: &[(&str, &str)]| {
         let mut text = String::from("Order ID,Ticket\n");
@@ -1309,7 +1345,7 @@ fn a_file_with_a_cancellation_of_tickets_it_never_had_does_not_open() {
     let (mut store, _) =
         Store::create(&path, details, &two_accounts(), StoreOptions::default()).unwrap();
     let regular = store
-        .change(|book| book.add_tier(tier("Regular", "32", 0)))
+        .change(|book| book.add_tier(tier("Regular", "32")))
         .unwrap();
     let data = b"Order ID,Ticket\n4711,Regular\n";
     store
@@ -1399,6 +1435,7 @@ mod conflict_properties {
                 budget_lines: Vec::new(),
                 assumptions: Vec::new(),
                 tiers: book.tiers().cloned().collect(),
+                methods: book.payment_methods().cloned().collect(),
                 imports: book.ticket_imports().cloned().collect(),
                 manual_sales: Vec::new(),
                 cancellations: book.cancellations().cloned().collect(),
@@ -1415,29 +1452,37 @@ mod conflict_properties {
 fn tickets_can_be_switched_off_while_nothing_is_sold() {
     let mut book = new_book();
     let tickets = income(&book, "Tickets");
+    let first = default_method(&book);
     book.set_tickets_enabled(false).unwrap();
     assert_eq!(
         book.ticket_settings(),
         TicketSettings {
             enabled: false,
-            account: None
+            default_method: None,
+            shop_fee: ShopFee::default(),
+            planned_order_size: 100,
         }
     );
+    assert_eq!(book.payment_methods().count(), 0);
     assert_eq!(book.account(tickets), None);
     assert_eq!(
-        book.add_tier(tier("Regular", "32", 0)).unwrap_err(),
+        book.add_tier(tier("Regular", "32")).unwrap_err(),
         DomainError::TicketsOff
     );
 
+    // Back on, with a new default method whose money arrives where reimbursements come from.
     book.set_tickets_enabled(true).unwrap();
+    let method = book.payment_method(default_method(&book)).unwrap();
+    assert_ne!(method.id, first);
+    assert_eq!(method.draft.name, "Default");
     assert_eq!(
-        book.ticket_settings().account,
+        method.draft.account,
         Some(book.event().default_reimbursement_account)
     );
     let back = book.account_by_role(Role::Tickets).unwrap();
     assert_eq!(back.name, "Tickets");
 
-    let regular = book.add_tier(tier("Regular", "32", 0)).unwrap();
+    let regular = book.add_tier(tier("Regular", "32")).unwrap();
     assert_eq!(
         book.set_tickets_enabled(false).unwrap_err(),
         DomainError::TicketsInUse
@@ -1464,23 +1509,37 @@ fn switching_tickets_off_keeps_a_category_in_use() {
     assert_eq!(book.ledger().income_total(), eur("10"));
 }
 
+/// Points a payment method's money at an account.
+fn set_account(
+    book: &mut Book,
+    method: MethodId,
+    account: Option<AccountId>,
+) -> Result<(), DomainError> {
+    let mut draft = book.payment_method(method).unwrap().draft.clone();
+    draft.account = account;
+    book.update_payment_method(method, draft)
+}
+
 #[test]
-fn the_ticket_account_receives_the_sheet_and_is_needed_to_import() {
-    let (mut book, _) = with_tiers();
+fn a_methods_account_receives_its_tickets_and_is_needed_to_import() {
+    let (mut book, t) = with_tiers();
     let cash = asset(&book, "Cash box");
-    book.set_ticket_account(None).unwrap();
+    let bank = asset(&book, "Bank account");
+    set_account(&mut book, t.card, None).unwrap();
     let rows = sheet("import-1.ods");
     assert_eq!(
         book.import_tickets(&rows, june(1), now()).unwrap_err(),
         DomainError::NoTicketAccount
     );
 
-    book.set_ticket_account(Some(cash)).unwrap();
+    // Card money arrives in the cash box, the rest in the bank.
+    set_account(&mut book, t.card, Some(cash)).unwrap();
     book.import_tickets(&rows, june(1), now()).unwrap();
-    let net = book.tickets().total.net;
-    assert_eq!(book.ledger().balance(cash), net);
+    assert_eq!(book.ledger().balance(cash), eur("93,60"));
+    assert_eq!(book.ledger().balance(bank), eur("95"));
+    assert_eq!(book.tickets().total.net, eur("188,60"));
     assert_eq!(
-        book.set_ticket_account(None).unwrap_err(),
+        set_account(&mut book, t.card, None).unwrap_err(),
         DomainError::NoTicketAccount
     );
     assert_eq!(
@@ -1489,13 +1548,14 @@ fn the_ticket_account_receives_the_sheet_and_is_needed_to_import() {
     );
 
     // The income moves with the setting.
-    let bank = asset(&book, "Bank account");
-    book.set_ticket_account(Some(bank)).unwrap();
+    set_account(&mut book, t.card, Some(bank)).unwrap();
     assert_eq!(book.ledger().balance(cash), Cents::ZERO);
-    assert_eq!(book.ledger().balance(bank), net);
+    assert_eq!(book.ledger().balance(bank), eur("188,60"));
     let kitchen = expense(&book, "Kitchen");
     assert_eq!(
-        book.set_ticket_account(Some(kitchen)).unwrap_err().field(),
+        set_account(&mut book, t.card, Some(kitchen))
+            .unwrap_err()
+            .field(),
         Some("account")
     );
 }
@@ -1503,10 +1563,11 @@ fn the_ticket_account_receives_the_sheet_and_is_needed_to_import() {
 #[test]
 fn a_manual_sale_can_go_into_an_account() {
     let mut book = new_book();
-    let regular = book.add_tier(tier("Regular", "32", 0)).unwrap();
+    let regular = book.add_tier(tier("Regular", "32")).unwrap();
     let cash = asset(&book, "Cash box");
     let sale = book
         .add_manual_sale(ManualSaleDraft {
+            method: default_method(&book),
             tier: regular,
             count: 2,
             destination: cash,
@@ -1540,7 +1601,10 @@ fn tier_sheet(name: &str, tiers: &[&str]) -> TicketBatch {
         text.push_str(&format!("{tier}\n"));
     }
     let columns = ["Ticket".to_owned()];
-    TicketBatch::from_table(read_table(name, text.as_bytes(), &columns, NumberFormat::De).unwrap())
+    let batch = TicketBatch::from_table(
+        read_table(name, text.as_bytes(), &columns, NumberFormat::De).unwrap(),
+    );
+    paid(batch, "Regular", "Card")
 }
 
 fn import_tiers(book: &mut Book, day: u8, tiers: &[&str]) -> Result<ImportId, DomainError> {
@@ -1558,7 +1622,7 @@ fn a_sheet_without_order_ids_counts_per_tier() {
     assert_eq!(book.tickets().order_ids, Some(false));
     assert_eq!(sold(&book, t.regular).sold, 2);
     assert_eq!(sold(&book, t.early).sold, 1);
-    assert!(income_of(&book, t.regular).is_some());
+    assert!(income_of(&book, t.card).is_some());
 }
 
 #[test]
@@ -1677,7 +1741,10 @@ fn a_sheet_without_order_ids_survives_saving_and_reopening() {
     let (mut store, _) =
         Store::create(&path, details, &two_accounts(), StoreOptions::default()).unwrap();
     let regular = store
-        .change(|book| book.add_tier(tier("Regular", "32", 250)))
+        .change(|book| {
+            card(book, 250);
+            book.add_tier(tier("Regular", "32"))
+        })
         .unwrap();
     store
         .import_tickets(&tier_sheet("a.csv", &["Regular", "Regular"]), june(1))
@@ -1695,4 +1762,30 @@ fn a_sheet_without_order_ids_survives_saving_and_reopening() {
     assert!(report.is_clean(), "{report:?}");
     assert_eq!(reopened.book(), &book);
     assert_eq!(reopened.book().tickets().order_ids, Some(false));
+}
+
+#[test]
+fn a_refund_is_paid_from_the_account_of_the_orders_method() {
+    let (mut book, t) = with_tiers();
+    let cash = asset(&book, "Cash box");
+    set_account(&mut book, t.card, Some(cash)).unwrap();
+    import_rows(&mut book, 1, &[("1", "Regular"), ("2", "Early Bird")]);
+    import_rows(&mut book, 2, &[]);
+    let payers: Vec<_> = book
+        .tickets()
+        .conflicts
+        .iter()
+        .map(|c| (c.order.clone(), c.removed[0].payer))
+        .collect();
+    assert_eq!(
+        payers,
+        [
+            ("1".to_owned(), Some(cash)),
+            ("2".to_owned(), Some(asset(&book, "Bank account")))
+        ]
+    );
+    book.resolve_conflict("1", t.regular, refund(1, 10_000))
+        .unwrap();
+    let c = &book.tickets().cancellations[0];
+    assert_eq!(c.payer, Some(cash));
 }

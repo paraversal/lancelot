@@ -11,10 +11,11 @@ use crate::iban::validate_iban;
 use crate::model::{
     Account, AccountId, Assumption, AssumptionId, Attachment, AttachmentId, BudgetLine,
     BudgetLineDraft, BudgetLineId, CancellationId, ClosingCount, CostCentre, CostCentreId,
-    Estimate, Event, EventDetails, ImportId, Line, ManualSaleId, Origin, Person, PluginRecordId,
-    Reconciliation, ReconciliationId, TierId, Txn, TxnId,
+    Estimate, Event, EventDetails, ImportId, Line, ManualSaleId, MethodId, Origin, Person,
+    PluginRecordId, Reconciliation, ReconciliationId, TierId, Txn, TxnId,
 };
 use crate::money::Cents;
+use crate::payments::{ChargedPer, PaymentMethod, PaymentMethodDraft, ShopFee};
 use crate::plugin::PluginRecord;
 use crate::tickets::{
     Cancellation, ManualSale, ManualSaleDraft, OrderCount, RefundTerms, TicketImport,
@@ -106,7 +107,9 @@ pub(crate) fn txns(conn: &Connection) -> Result<Vec<Txn>, StoreError> {
         let ((id, kind, date, description, counterparty, notes), origin) = row?;
         let origin = match origin {
             (o, None) if o == "manual" => Origin::Manual,
-            (o, Some(tier)) if o == "ticket_import" => Origin::TicketImport { tier: TierId(tier) },
+            (o, Some(method)) if o == "ticket_import" => Origin::TicketImport {
+                method: MethodId(method),
+            },
             (o, Some(sale)) if o == "ticket_sale" => Origin::TicketSale {
                 sale: ManualSaleId(sale),
             },
@@ -164,7 +167,8 @@ pub(crate) fn txns(conn: &Connection) -> Result<Vec<Txn>, StoreError> {
 pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
     let event = conn.query_row(
         "SELECT name, starts_on, ends_on, location, notes, closed_at, default_reimbursement_account_id, closing_overrides,
-                tickets_enabled, ticket_account_id, currency
+                tickets_enabled, default_method_id, currency, shop_fixed, shop_fee_bp,
+                planned_order_size
          FROM event WHERE id = 1",
         [],
         |r| {
@@ -177,10 +181,13 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
                 r.get::<_, Option<String>>(5)?,
                 r.get::<_, i64>(6)?,
                 r.get::<_, String>(7)?,
-                TicketSettings {
-                    enabled: r.get(8)?,
-                    account: r.get::<_, Option<i64>>(9)?.map(AccountId),
-                },
+                (
+                    r.get::<_, bool>(8)?,
+                    r.get::<_, Option<i64>>(9)?.map(MethodId),
+                    r.get::<_, i64>(11)?,
+                    r.get::<_, i64>(12)?,
+                    r.get::<_, i64>(13)?,
+                ),
                 r.get::<_, String>(10)?,
             ))
         },
@@ -194,9 +201,18 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
         closed_at,
         default_account,
         overrides,
-        ticket_settings,
+        (enabled, default_method, shop_fixed, shop_fee_bp, order_size),
         currency,
     ) = event;
+    let ticket_settings = TicketSettings {
+        enabled,
+        default_method,
+        shop_fee: ShopFee {
+            fixed: cents(shop_fixed)?,
+            fee_bp: count(shop_fee_bp)?,
+        },
+        planned_order_size: count(order_size)?,
+    };
     let event = Event {
         details: EventDetails {
             name,
@@ -351,6 +367,7 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
     }
 
     let (tiers, imports, manual_sales) = tickets(conn)?;
+    let methods = methods(conn)?;
     let cancellations = cancellations(conn)?;
 
     Ok(BookParts {
@@ -365,6 +382,7 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
         budget_lines,
         assumptions: assumptions(conn)?,
         tiers,
+        methods,
         imports,
         manual_sales,
         cancellations,
@@ -377,6 +395,7 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
             budget_line: next_id(conn, "next_budget_line_id")?,
             assumption: next_id(conn, "next_assumption_id")?,
             tier: next_id(conn, "next_tier_id")?,
+            method: next_id(conn, "next_method_id")?,
             import: next_id(conn, "next_import_id")?,
             manual_sale: next_id(conn, "next_manual_sale_id")?,
             cancellation: next_id(conn, "next_cancellation_id")?,
@@ -506,26 +525,23 @@ fn tickets(conn: &Connection) -> Result<TicketParts, StoreError> {
         let (tier, alias) = row?;
         aliases.entry(tier).or_default().push(alias);
     }
-    let mut stmt =
-        conn.prepare("SELECT id, name, price, fee_bp, quota FROM ticket_tier ORDER BY id")?;
+    let mut stmt = conn.prepare("SELECT id, name, price, quota FROM ticket_tier ORDER BY id")?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, i64>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get::<_, Option<i64>>(4)?,
+            r.get::<_, Option<i64>>(3)?,
         ))
     })?;
     let mut tiers = Vec::new();
     for row in rows {
-        let (id, name, price, fee_bp, quota) = row?;
+        let (id, name, price, quota) = row?;
         tiers.push(Tier {
             id: TierId(id),
             draft: TierDraft {
                 name,
                 price: cents(price)?,
-                fee_bp: count(fee_bp)?,
                 quota: quota.map(count).transpose()?,
                 aliases: aliases.remove(&id).unwrap_or_default(),
             },
@@ -534,7 +550,7 @@ fn tickets(conn: &Connection) -> Result<TicketParts, StoreError> {
 
     let mut orders: BTreeMap<i64, Vec<OrderCount>> = BTreeMap::new();
     let mut stmt = conn.prepare(
-        "SELECT import_id, order_id, tier_id, count FROM ticket_import_row
+        "SELECT import_id, order_id, tier_id, method_id, count FROM ticket_import_row
          ORDER BY import_id, order_id, tier_id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -543,13 +559,15 @@ fn tickets(conn: &Connection) -> Result<TicketParts, StoreError> {
             r.get::<_, String>(1)?,
             r.get::<_, i64>(2)?,
             r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
         ))
     })?;
     for row in rows {
-        let (import, order, tier, n) = row?;
+        let (import, order, tier, method, n) = row?;
         orders.entry(import).or_default().push(OrderCount {
             order,
             tier: TierId(tier),
+            method: MethodId(method),
             count: count(n)?,
         });
     }
@@ -581,7 +599,8 @@ fn tickets(conn: &Connection) -> Result<TicketParts, StoreError> {
     }
 
     let mut stmt = conn.prepare(
-        "SELECT id, tier_id, count, destination_id, date, reference FROM ticket_manual_sale ORDER BY id",
+        "SELECT id, tier_id, count, destination_id, date, reference, method_id
+         FROM ticket_manual_sale ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -591,16 +610,18 @@ fn tickets(conn: &Connection) -> Result<TicketParts, StoreError> {
             r.get::<_, i64>(3)?,
             r.get::<_, String>(4)?,
             r.get::<_, Option<String>>(5)?,
+            r.get::<_, i64>(6)?,
         ))
     })?;
     let mut sales = Vec::new();
     for row in rows {
-        let (id, tier, n, destination, date, reference) = row?;
+        let (id, tier, n, destination, date, reference, method) = row?;
         sales.push(ManualSale {
             id: ManualSaleId(id),
             draft: ManualSaleDraft {
                 tier: TierId(tier),
                 count: count(n)?,
+                method: MethodId(method),
                 destination: AccountId(destination),
                 date: text_date(&date)?,
                 reference,
@@ -608,6 +629,59 @@ fn tickets(conn: &Connection) -> Result<TicketParts, StoreError> {
         });
     }
     Ok((tiers, imports, sales))
+}
+
+/// Payment methods with their aliases.
+fn methods(conn: &Connection) -> Result<Vec<PaymentMethod>, StoreError> {
+    let mut aliases: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    let mut stmt = conn.prepare(
+        "SELECT method_id, alias FROM payment_method_alias ORDER BY method_id, position",
+    )?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+        let (method, alias) = row?;
+        aliases.entry(method).or_default().push(alias);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, name, fixed, fee_bp, charged_per, account_id, planned_bp
+         FROM payment_method ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            (r.get::<_, i64>(0)?, r.get::<_, String>(1)?),
+            (
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+            ),
+            (r.get::<_, Option<i64>>(5)?, r.get::<_, i64>(6)?),
+        ))
+    })?;
+    let mut methods = Vec::new();
+    for row in rows {
+        let ((id, name), (fixed, fee_bp, charged_per), (account, planned_bp)) = row?;
+        let charged_per = match charged_per.as_str() {
+            "order" => ChargedPer::Order,
+            "ticket" => ChargedPer::Ticket,
+            other => {
+                return Err(StoreError::corrupt(format!(
+                    "payment method {id} is charged per `{other}`"
+                )));
+            }
+        };
+        methods.push(PaymentMethod {
+            id: MethodId(id),
+            draft: PaymentMethodDraft {
+                name,
+                aliases: aliases.remove(&id).unwrap_or_default(),
+                fixed: cents(fixed)?,
+                fee_bp: count(fee_bp)?,
+                charged_per,
+                account: account.map(AccountId),
+                planned_bp: count(planned_bp)?,
+            },
+        });
+    }
+    Ok(methods)
 }
 
 /// Cancellations and corrections: a correction has no refund terms.

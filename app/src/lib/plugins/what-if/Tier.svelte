@@ -33,7 +33,7 @@
 
 	const layout = $derived(places(knob, more));
 	const boxes = $derived([...Array(layout.boxes).keys()]);
-	const net = $derived(netPrice(price, knob.feeBp));
+	const net = $derived(netPrice(price, knob.fee));
 	const full = $derived(knob.maxMore === 0);
 	const sold = $derived(
 		knob.quota === null ? `${knob.places} sold` : `${knob.places} of ${knob.quota} sold`

@@ -251,12 +251,13 @@ fn checkpoints_survive_the_file_and_are_logged() {
     assert_eq!(reopened.book().reconciliations().count(), 2);
 }
 
+/// Early Bird and Regular; Regular tickets are paid by card, at 2,5 % a ticket.
 fn tiers(book: &mut Book) {
-    for (name, price, fee_bp) in [("Early Bird", "25", 0), ("Regular", "32", 250)] {
+    card(book, 250);
+    for (name, price) in [("Early Bird", "25"), ("Regular", "32")] {
         book.add_tier(TierDraft {
             name: name.into(),
             price: eur(price),
-            fee_bp,
             quota: None,
             aliases: Vec::new(),
         })
@@ -274,6 +275,7 @@ fn sheet(rows: &[(u8, bool)], n: usize) -> TicketBatch {
             .map(|(order, regular)| BatchTicket {
                 order: Some(order.to_string()),
                 tier: if *regular { "Regular" } else { "Early Bird" }.to_owned(),
+                method: regular.then(|| "Card".to_owned()),
             })
             .collect(),
     }
@@ -387,15 +389,7 @@ mod properties {
             let path = dir.path().join("p.lancelot");
             let details = new_book().event().details.clone();
             let (mut store, _) = Store::create(&path, details, &two_accounts(), StoreOptions::default()).unwrap();
-            for (name, price, fee_bp) in [("Early Bird", "25", 0), ("Regular", "32", 250)] {
-                store.change(|book| book.add_tier(TierDraft {
-                    name: name.into(),
-                    price: eur(price),
-                    fee_bp,
-                    quota: None,
-                    aliases: Vec::new(),
-                })).unwrap();
-            }
+            store.change(|book| { tiers(book); Ok(()) }).unwrap();
             let bank = asset(store.book(), "Bank account");
             let id = store.change(|book| book.add_reconciliation(bank, june(checkpoint_day), Cents::ZERO)).unwrap();
 
