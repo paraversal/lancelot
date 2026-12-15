@@ -1,12 +1,17 @@
 // Ticket helpers for the Tickets page. Fees are basis points (R-TKT-10): `250` is 2,5 %. The
 // fee field takes a percentage with at most two decimals; the core checks it against the price.
+import type { AccountId } from './api/generated/AccountId';
+import type { Cents } from './api/generated/Cents';
+import type { ChargedPer } from './api/generated/ChargedPer';
 import type { EventSnapshot } from './api/generated/EventSnapshot';
 import type { MethodFigures } from './api/generated/MethodFigures';
 import type { PaymentMethodDraft } from './api/generated/PaymentMethodDraft';
 import type { NumberFormat } from './api/generated/NumberFormat';
 import type { SalesPoint } from './api/generated/SalesPoint';
 import type { TierFigures } from './api/generated/TierFigures';
+import type { TierId } from './api/generated/TierId';
 import type { Tickets } from './api/generated/Tickets';
+import { formatAmount } from './format';
 
 /**
  * Where tickets of the sheet belong: their order, or the sheet itself when its rows have no order
@@ -18,6 +23,40 @@ export const orderName = (order: string) => (order === '' ? 'Sheet' : `Order ${o
 export function defaultMethod(snapshot: EventSnapshot): MethodFigures | null {
 	const id = snapshot.ticketSettings.defaultMethod;
 	return snapshot.tickets.methods.find((m) => m.id === id) ?? null;
+}
+
+/**
+ * The account a refund of an order's tickets of a tier comes from: that of the method the latest
+ * sheet with them says they were paid with, else the default method's.
+ */
+export function orderPayer(
+	snapshot: EventSnapshot,
+	order: string,
+	tier: TierId | null
+): AccountId | null {
+	const paid = snapshot.tickets.paidWith.find((p) => p.order === order && p.tier === tier);
+	const method = paid
+		? snapshot.tickets.methods.find((m) => m.id === paid.method)
+		: defaultMethod(snapshot);
+	return method?.account ?? null;
+}
+
+/**
+ * `0,39 € + 2,99 % per order`, `2,5 % per ticket` or `No fee`; without `chargedPer`, just the
+ * amounts.
+ */
+export function methodFee(
+	fee: { fixed: Cents; feeBp: number; chargedPer?: ChargedPer },
+	format: NumberFormat
+): string {
+	const parts = [
+		fee.fixed ? formatAmount(fee.fixed, format) : null,
+		fee.feeBp ? formatFee(fee.feeBp, format) : null
+	].filter(Boolean);
+	if (!parts.length) return 'No fee';
+	if (!fee.chargedPer) return parts.join(' + ');
+	const per = fee.chargedPer === 'order' && fee.fixed ? ' per order' : ' per ticket';
+	return parts.join(' + ') + per;
 }
 
 /** A method's draft, to send back changed. */

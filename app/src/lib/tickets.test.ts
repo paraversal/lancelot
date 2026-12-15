@@ -10,6 +10,7 @@ import {
 	feeInput,
 	formatFee,
 	labelStep,
+	methodFee,
 	otherTicketIncome,
 	parseCount,
 	parseFee,
@@ -136,5 +137,29 @@ describe('sales chart', () => {
 		expect(labelStep(6, 355)).toBe(1);
 		expect(labelStep(30, 355)).toBe(5);
 		expect(labelStep(1, 10)).toBe(1);
+	});
+});
+
+describe("a payment method's fee", () => {
+	// The amount has a non-breaking space before the euro sign.
+	const plain = (text: string) => text.replace(/\s/g, ' ');
+
+	it('names the fixed part, the percentage and what the fixed part is charged on', () => {
+		const fee = { fixed: 39, feeBp: 299, chargedPer: 'order' as const };
+		expect(plain(methodFee(fee, 'de'))).toBe('0,39 € + 2,99 % per order');
+		expect(plain(methodFee({ ...fee, chargedPer: 'ticket' }, 'de'))).toBe(
+			'0,39 € + 2,99 % per ticket'
+		);
+	});
+
+	it('is charged per ticket when there is no fixed part, and none at all says so', () => {
+		expect(plain(methodFee({ fixed: 0, feeBp: 250, chargedPer: 'order' }, 'en'))).toBe(
+			'2.5% per ticket'
+		);
+		expect(plain(methodFee({ fixed: 0, feeBp: 0, chargedPer: 'order' }, 'en'))).toBe('No fee');
+	});
+
+	it('leaves out what it is charged on when it is not given', () => {
+		expect(plain(methodFee({ fixed: 0, feeBp: 200 }, 'de'))).toBe('2 %');
 	});
 });

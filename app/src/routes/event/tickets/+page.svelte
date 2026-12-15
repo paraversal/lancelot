@@ -10,6 +10,7 @@
 	import type { CancellationId } from '#lib/api/generated/CancellationId.ts';
 	import type { CancellationView } from '#lib/api/generated/CancellationView.ts';
 	import type { ManualSaleId } from '#lib/api/generated/ManualSaleId.ts';
+	import type { MethodId } from '#lib/api/generated/MethodId.ts';
 	import type { TicketBatch } from '#lib/api/generated/TicketBatch.ts';
 	import type { TierId } from '#lib/api/generated/TierId.ts';
 	import { tierColor } from '#lib/colors.ts';
@@ -25,6 +26,7 @@
 	import {
 		conflictCount,
 		formatFee,
+		methodFee,
 		orderName,
 		otherTicketIncome,
 		shortDay
@@ -32,7 +34,9 @@
 	import CancellationPanel from './CancellationPanel.svelte';
 	import ConflictCard from './ConflictCard.svelte';
 	import ImportPanel from './ImportPanel.svelte';
+	import MethodPanel from './MethodPanel.svelte';
 	import SalePanel from './SalePanel.svelte';
+	import ShopFeePanel from './ShopFeePanel.svelte';
 	import TierPanel from './TierPanel.svelte';
 
 	const snapshot = $derived(session.event!.snapshot);
@@ -47,7 +51,9 @@
 		| { type: 'tier'; id: TierId | null; name?: string; then?: TicketBatch | null }
 		| { type: 'import'; batch: TicketBatch | null }
 		| { type: 'sale'; id: ManualSaleId | null }
-		| { type: 'cancellation'; id: CancellationId | null };
+		| { type: 'cancellation'; id: CancellationId | null }
+		| { type: 'method'; id: MethodId | null }
+		| { type: 'shop' };
 	let panel = $state<Open | null>(null);
 	let panelKey = $state(0);
 	/** A plugin's own panel. It takes the place of the page's. */
@@ -283,6 +289,52 @@
 						{/if}
 					</div>
 				{/if}
+
+				<div class="rows methods" aria-label="Payment methods">
+					<div class="row head"><span class="name">Payment methods</span></div>
+					{#each tickets.methods as m (m.id)}
+						<button
+							type="button"
+							class="row method"
+							class:selected={panel?.type === 'method' && panel.id === m.id}
+							onclick={() => show({ type: 'method', id: m.id })}
+						>
+							<span class="name">
+								<span class="label">{m.name}</span>
+								{#if m.id === snapshot.ticketSettings.defaultMethod}
+									<span class="tag">default</span>
+								{/if}
+								<span class="detail">{methodFee(m, format)}</span>
+							</span>
+							<span class="num">{m.fees ? formatAmount(-m.fees, format) : '–'}</span>
+						</button>
+					{/each}
+					{#if !session.closed}
+						<button
+							type="button"
+							class="row add"
+							class:selected={panel?.type === 'method' && panel.id === null}
+							onclick={() => show({ type: 'method', id: null })}
+						>
+							<Icon name="plus" size={14} />Payment method
+						</button>
+					{/if}
+					<button
+						type="button"
+						class="row method"
+						class:selected={panel?.type === 'shop'}
+						onclick={() => show({ type: 'shop' })}
+					>
+						<span class="name">
+							<span class="label">Shop fee</span>
+							<span class="detail"
+								>{snapshot.ticketSettings.shopFee.fixed || snapshot.ticketSettings.shopFee.feeBp
+									? `${methodFee(snapshot.ticketSettings.shopFee, format)} per sheet ticket`
+									: 'None'}</span
+							>
+						</span>
+					</button>
+				</div>
 			</div>
 			{#if snapshot.profitability || tickets.sales.length}
 				<div class="statistics" role="group" aria-label="Statistics">
@@ -327,6 +379,10 @@
 			/>
 		{:else if panel?.type === 'cancellation'}
 			<CancellationPanel id={panel.id} onclose={() => show(null)} />
+		{:else if panel?.type === 'method'}
+			<MethodPanel id={panel.id} onclose={() => show(null)} />
+		{:else if panel?.type === 'shop'}
+			<ShopFeePanel onclose={() => show(null)} />
 		{/if}
 	{/key}
 	{@render pluginPanel?.()}
@@ -488,12 +544,27 @@
 		color: var(--color-attention);
 	}
 
-	.cancellation {
+	.cancellation,
+	.method {
 		min-height: 40px;
 		font-size: 13px;
 	}
 
-	button.cancellation:hover .label {
+	.method .detail,
+	.method .tag {
+		flex: none;
+		font-size: var(--type-xs);
+		color: var(--color-ink-muted);
+	}
+
+	.method .tag {
+		padding: 1px 6px;
+		border-radius: var(--radius-sm);
+		background: var(--color-paper-sunk);
+	}
+
+	button.cancellation:hover .label,
+	button.method:hover .label {
 		text-decoration: underline;
 		text-underline-offset: 3px;
 	}

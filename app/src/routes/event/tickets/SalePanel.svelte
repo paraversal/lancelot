@@ -1,13 +1,14 @@
 <script lang="ts">
 	// A manual ticket sale (R-TKT-7): tickets sold outside the sheet, e.g. at the door. The money
 	// is income in the account or with the person who took it; a person's balance moves by the
-	// amount. Below, the
+	// amount. It pays its payment method's fee, as one payment, but no shop fee. Below, the
 	// earlier manual sales, each opening here.
 	import { untrack } from 'svelte';
 	import { api, ApiError, errorMessage } from '#lib/api/index.ts';
 	import type { AccountId } from '#lib/api/generated/AccountId.ts';
 	import type { ManualSaleDraft } from '#lib/api/generated/ManualSaleDraft.ts';
 	import type { ManualSaleId } from '#lib/api/generated/ManualSaleId.ts';
+	import type { MethodId } from '#lib/api/generated/MethodId.ts';
 	import type { TierId } from '#lib/api/generated/TierId.ts';
 	import { tierColor } from '#lib/colors.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -15,10 +16,11 @@
 	import DateField, { datesRead } from '#lib/components/DateField.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import Select from '#lib/components/Select.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount, formatDate, todayISO } from '#lib/format.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { parseCount } from '#lib/tickets.ts';
+	import { methodFee, parseCount } from '#lib/tickets.ts';
 
 	let {
 		id,
@@ -37,6 +39,7 @@
 	const tiers = $derived(snapshot.tickets.tiers);
 	const sales = $derived(snapshot.tickets.manualSales);
 	const sale = $derived(sales.find((s) => s.id === id) ?? null);
+	const methods = $derived(snapshot.tickets.methods.map((m) => ({ value: m.id, label: m.name })));
 	const destinations = $derived([
 		...snapshot.accounts
 			.filter((a) => a.kind === 'asset')
@@ -52,6 +55,7 @@
 	let destination = $state<AccountId | null>(null);
 	let date = $state<string | null>(null);
 	let reference = $state<string | null>(null);
+	let method = $state<MethodId | null>(null);
 	untrack(() => {
 		const last = sales.at(-1);
 		tier = sale?.tier ?? last?.tier ?? tiers.at(-1)?.id ?? null;
@@ -59,8 +63,9 @@
 		destination = sale?.destination ?? last?.destination ?? null;
 		date = sale?.date ?? last?.date ?? todayISO();
 		reference = sale?.reference ?? null;
+		method = sale?.method ?? last?.method ?? snapshot.ticketSettings.defaultMethod;
 	});
-	const values = () => JSON.stringify([tier, count, destination, date, reference]);
+	const values = () => JSON.stringify([tier, count, destination, date, reference, method]);
 	const clean = values();
 	let confirming = $state(false);
 	let error = $state<{ field: string | null; message: string } | null>(null);
@@ -95,9 +100,7 @@
 		if (n === null || Number.isNaN(n)) return missing('count', 'enter a whole number');
 		if (destination === null) return missing('destination', 'choose who received the money');
 		if (date === null) return missing('date', 'enter a date');
-		// Phase 1 has no choice of method: a new sale is paid the default way.
-		const method = sale?.method ?? snapshot.ticketSettings.defaultMethod;
-		if (method === null) return missing('method', 'turn tickets on');
+		if (method === null) return missing('method', 'choose how it was paid');
 		return { tier, count: n, destination, date, reference, method };
 	}
 
@@ -203,6 +206,22 @@
 			{/snippet}
 		</ChoiceField>
 
+		<div class="form-field">
+			<Select
+				label="Paid with"
+				value={method ?? 0}
+				options={methods}
+				onchange={(v) => ((method = v), (error = null))}
+			>
+				{#snippet hint()}
+					{@const m = snapshot.tickets.methods.find((x) => x.id === method)}
+					{#if m && (m.fixed || m.feeBp)}Fee {methodFee({ fixed: m.fixed, feeBp: m.feeBp }, format)} on
+						the sale{/if}
+				{/snippet}
+			</Select>
+			{#if fieldError('method')}<span class="form-error">{fieldError('method')}</span>{/if}
+		</div>
+
 		<div class="pair">
 			<div class="form-field date">
 				<DateField
@@ -226,7 +245,7 @@
 		</div>
 	</fieldset>
 
-	{#if error && !['tier', 'count', 'destination', 'date'].includes(error.field ?? '')}
+	{#if error && !['tier', 'count', 'destination', 'date', 'method'].includes(error.field ?? '')}
 		<p class="form-error">{error.message}</p>
 	{/if}
 

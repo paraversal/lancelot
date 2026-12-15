@@ -832,6 +832,19 @@ pub struct Tickets {
     pub methods: Vec<MethodFigures>,
     /// What one more ticket is expected to cost in fees, from the planned shares (R-TKT-9).
     pub expected_fee: FeeRate,
+    /// How each order's tickets of a tier were paid, as the latest import that had them says:
+    /// a cancellation's refund comes from that method's account. By order, then tier.
+    pub paid_with: Vec<OrderMethod>,
+}
+
+/// The payment method an order's tickets of one tier were paid with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderMethod {
+    pub order: String,
+    pub tier: TierId,
+    pub method: MethodId,
 }
 
 /// A payment method and its tickets: from the latest sheet with its cancelled tickets, and
@@ -1058,6 +1071,14 @@ impl Tickets {
                 settings.shop_fee,
                 order_size,
             ),
+            paid_with: paid_with
+                .into_iter()
+                .map(|((order, tier), method)| OrderMethod {
+                    order,
+                    tier,
+                    method,
+                })
+                .collect(),
         })
     }
 }

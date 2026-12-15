@@ -1770,6 +1770,21 @@ fn a_refund_is_paid_from_the_account_of_the_orders_method() {
     let cash = asset(&book, "Cash box");
     set_account(&mut book, t.card, Some(cash)).unwrap();
     import_rows(&mut book, 1, &[("1", "Regular"), ("2", "Early Bird")]);
+    // The UI reads how each order was paid, to show who refunds it before it is saved.
+    let paid: Vec<_> = book
+        .tickets()
+        .paid_with
+        .iter()
+        .map(|p| (p.order.clone(), p.tier, p.method))
+        .collect();
+    let default = default_method(&book);
+    assert_eq!(
+        paid,
+        [
+            ("1".to_owned(), t.regular, t.card),
+            ("2".to_owned(), t.early, default)
+        ]
+    );
     import_rows(&mut book, 2, &[]);
     let payers: Vec<_> = book
         .tickets()

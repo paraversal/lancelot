@@ -64,9 +64,9 @@ pub use store::{
 pub use tickets::{
     BatchTicket, Cancellation, CancellationDraft, CancellationEdit, CancellationSource,
     CancellationView, ConflictMatch, ImportDeletion, ImportPreview, ManualSale, ManualSaleDraft,
-    MethodCount, MethodFigures, NO_ORDER, OrderConflict, RefundTerms, RemovedTickets, Resolution,
-    TicketBatch, TicketImport, TicketSettings, TicketShare, TicketTotals, Tickets, Tier, TierDraft,
-    ticket_share,
+    MethodCount, MethodFigures, NO_ORDER, OrderConflict, OrderMethod, RefundTerms, RemovedTickets,
+    Resolution, TicketBatch, TicketImport, TicketSettings, TicketShare, TicketTotals, Tickets,
+    Tier, TierDraft, ticket_share,
 };
 
 /// Schema version written to `PRAGMA user_version` of every event file.

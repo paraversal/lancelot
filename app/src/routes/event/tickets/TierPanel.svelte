@@ -10,6 +10,7 @@
 	import AmountField, { amountsRead } from '#lib/components/AmountField.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Icon from '#lib/components/Icon.svelte';
+	import NamesField, { withAlias } from '#lib/components/NamesField.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount } from '#lib/format.ts';
@@ -57,18 +58,13 @@
 				snapshot.tickets.manualSales.some((m) => m.tier === tier.id))
 	);
 
-	function addAlias() {
-		const a = alias.trim();
-		if (a && !aliases.some((x) => x.toLowerCase() === a.toLowerCase())) aliases = [...aliases, a];
-		alias = '';
-	}
-
 	function draft(): TierDraft | null {
 		const missing = (field: string, message: string) => ((error = { field, message }), null);
 		if (price === null) return missing('price', 'enter a price');
 		const q = parseCount(quota);
 		if (Number.isNaN(q)) return missing('quota', 'enter a whole number');
-		if (alias.trim()) addAlias();
+		aliases = withAlias(aliases, alias);
+		alias = '';
 		return { name, price, quota: q, aliases };
 	}
 
@@ -145,38 +141,7 @@
 			</div>
 		</div>
 
-		<div class="form-field">
-			<span class="form-label">Names in the sheet</span>
-			<div class="names" class:invalid={!!fieldError('aliases')}>
-				{#if name.trim()}<span class="chip">{name.trim()}</span>{/if}
-				{#each aliases as a, i (a)}
-					<span class="chip">
-						{a}
-						<button
-							type="button"
-							aria-label="Remove {a}"
-							onclick={() => (aliases = aliases.filter((_, j) => j !== i))}
-						>
-							<Icon name="x" size={12} />
-						</button>
-					</span>
-				{/each}
-				<input
-					aria-label="Another name in the sheet"
-					bind:value={alias}
-					onkeydown={(e) => {
-						if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
-							e.preventDefault();
-							addAlias();
-						} else if (e.key === 'Backspace' && !alias && aliases.length) {
-							aliases = aliases.slice(0, -1);
-						}
-					}}
-					onblur={addAlias}
-				/>
-			</div>
-			{#if fieldError('aliases')}<span class="form-error">{fieldError('aliases')}</span>{/if}
-		</div>
+		<NamesField {name} bind:aliases bind:alias error={fieldError('aliases')} />
 	</fieldset>
 
 	{#if error && !['name', 'price', 'quota', 'aliases'].some((f) => error?.field?.startsWith(f))}
@@ -244,62 +209,6 @@
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--spacing-3);
-	}
-
-	.names {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 6px;
-		min-height: 36px;
-		padding: 5px 6px;
-		border: 1px solid var(--color-rule);
-		border-radius: var(--radius-field);
-		background: var(--color-field);
-	}
-
-	.names:focus-within {
-		border-color: var(--color-ink);
-	}
-
-	.names.invalid {
-		border-color: var(--color-minus);
-	}
-
-	.chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		height: 24px;
-		padding: 0 8px;
-		border-radius: var(--radius-sm);
-		background: var(--color-paper-sunk);
-		font-size: 13px;
-	}
-
-	.chip button {
-		display: flex;
-		padding: 0;
-		border: none;
-		background: none;
-		color: var(--color-ink-muted);
-		cursor: pointer;
-	}
-
-	.chip button:hover {
-		color: var(--color-ink);
-	}
-
-	.names input {
-		flex: 1;
-		min-width: 60px;
-		height: 24px;
-		padding: 0 4px;
-		border: none;
-		outline: none;
-		background: none;
-		font: inherit;
-		font-size: 13px;
 	}
 
 	.figures {

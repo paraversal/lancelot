@@ -192,6 +192,9 @@ Each phase ends with `just check` passing and the app usable.
    - A **Payment methods** section in the event's ticket settings: list, form, aliases, account, default marked and changeable. The default and the last method can't be deleted.
    - The **shop fee** below it: two fields, 0 by default.
    - Tier form without the fee. Manual sale form with a method. Ticket settings without the single account.
+
+   Done, on the Tickets page rather than in the event settings, beside the tiers they price: a **Payment methods** list (fee, booked fees, the default marked) opening a method panel, and a **Shop fee** row opening its own. The manual sale form has **Paid with**, with the method's fee. The cancellation form now shows the right payer for an order: `Tickets.paid_with` gives each order's method per tier, from the latest sheet with it. The tier form's names field is shared with the method form (`NamesField`). Planned shares and tickets per order stay for phase 4.
+
 3. **Import.**
    - Ticket sheet plugin: a **payment column** in `TicketColumns`, empty by default, so the column is not read. It is set and validated like the other column names, and listed among the columns read (R-TKT-17).
    - Ticket API plugin: an optional **Payment** field.

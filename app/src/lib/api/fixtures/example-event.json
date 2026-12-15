@@ -1704,7 +1704,8 @@
     "expectedFee": {
       "fixed": 0,
       "feeBp": 0
-    }
+    },
+    "paidWith": []
   },
   "profitability": {
     "projected": 176500,

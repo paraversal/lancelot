@@ -5,6 +5,7 @@ import type { ImportSummary } from "./ImportSummary";
 import type { ManualSaleView } from "./ManualSaleView";
 import type { MethodFigures } from "./MethodFigures";
 import type { OrderConflict } from "./OrderConflict";
+import type { OrderMethod } from "./OrderMethod";
 import type { SalesPoint } from "./SalesPoint";
 import type { TicketTotals } from "./TicketTotals";
 import type { TierFigures } from "./TierFigures";
@@ -49,4 +50,9 @@ methods: Array<MethodFigures>,
 /**
  * What one more ticket is expected to cost in fees, from the planned shares (R-TKT-9).
  */
-expectedFee: FeeRate, };
+expectedFee: FeeRate, 
+/**
+ * How each order's tickets of a tier were paid, as the latest import that had them says:
+ * a cancellation's refund comes from that method's account. By order, then tier.
+ */
+paidWith: Array<OrderMethod>, };
