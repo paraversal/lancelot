@@ -85,6 +85,8 @@ Run all checks from the repository root, the same ones CI runs on every push:
 scripts/check.sh
 ```
 
+With [`just`](https://just.systems), `just --list` shows shortcuts for these, and `just install` builds the macOS DMG and installs the app from it into `/Applications`.
+
 Full app builds for macOS, Windows and Linux run weekly and on demand (`.github/workflows/build.yml`).
 
 The [user manual](docs/manual/index.html) is a static page. Its screenshots, and the ones in this README, come from the same script. To retake them with the bridge and UI running, run `pnpm manual:screenshots` in `app` (details at the top of `app/scripts/manual-screenshots.mjs`).

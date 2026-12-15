@@ -1,9 +1,9 @@
-# Local design reference (OpenPencil), not versioned
-UI.fig
-*.bak.fig
+ignore/
 
 # OS / editor
 .DS_Store
 
 # Rust
 /target
+
+
