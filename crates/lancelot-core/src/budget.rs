@@ -12,7 +12,9 @@ use crate::model::{
     Account, AccountId, AccountKind, Assumption, AssumptionId, BudgetLine, BudgetLineId,
     CostCentre, CostCentreId, Txn, TxnId,
 };
+use crate::model::{Estimate, Role};
 use crate::money::{Cents, MoneyError};
+use crate::payments::FeeRate;
 
 /// Estimate, actual and forecast of a budget line, a category or a total. All three are
 /// positive for both income and expenses, except the result, which is income minus expenses.
@@ -79,17 +81,81 @@ pub struct Budget {
     /// Every cost centre, in creation order (R-BUD-3).
     #[serde(rename = "costCentres")]
     pub cost_centres: Vec<CostCentreFigures>,
+    /// The tickets the ticket income lines plan for, which fees on ticket income are worked out
+    /// from (R-BUD-1).
+    #[serde(rename = "ticketIncome")]
+    pub ticket_income: PlannedTickets,
+}
+
+/// Tickets the budget plans to sell: how many, in hundredths, and what they bring in. Free
+/// tickets are left out, as they pay no fee.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct PlannedTickets {
+    #[ts(type = "number")]
+    pub tickets: u64,
+    pub gross: Cents,
+}
+
+/// What the budget needs from the tickets to plan their fees.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TicketPlanning {
+    /// The expected fee per ticket.
+    pub rate: FeeRate,
+    /// The average price of the tiers that cost something: how many tickets a ticket income
+    /// line planned as an amount stands for. `None` without such tiers.
+    pub average_price: Option<Cents>,
+}
+
+/// The tickets the ticket income lines plan for: a count × unit price is that many tickets, an
+/// amount is that much at the tiers' average price.
+fn planned_tickets(
+    accounts: &BTreeMap<AccountId, Account>,
+    budget_lines: &BTreeMap<BudgetLineId, BudgetLine>,
+    assumptions: &BTreeMap<AssumptionId, Assumption>,
+    average_price: Option<Cents>,
+) -> Result<PlannedTickets, MoneyError> {
+    let mut plan = PlannedTickets::default();
+    for b in budget_lines.values() {
+        let ticket_income = accounts
+            .get(&b.draft.category)
+            .is_some_and(|a| a.role == Some(Role::Tickets));
+        if !ticket_income {
+            continue;
+        }
+        let gross = b.draft.estimate.total(assumptions)?;
+        let tickets = match &b.draft.estimate {
+            Estimate::Quantity { unit_price, .. } if unit_price.is_positive() => {
+                // The count, from the total: exact, as the total is count × unit price.
+                u64::try_from(gross.get() / unit_price.get()).unwrap_or(0) * 100
+            }
+            Estimate::Amount { amount } => match average_price {
+                Some(p) if amount.is_positive() => {
+                    let (n, d) = (i128::from(amount.get()) * 100, i128::from(p.get()));
+                    u64::try_from((n * 2 + d) / (d * 2)).unwrap_or(0)
+                }
+                _ => 0,
+            },
+            _ => continue,
+        };
+        plan.tickets = plan.tickets.saturating_add(tickets);
+        plan.gross = plan.gross.checked_add(gross)?;
+    }
+    Ok(plan)
 }
 
 impl Budget {
-    pub fn compute(
+    pub(crate) fn compute(
         accounts: &BTreeMap<AccountId, Account>,
         budget_lines: &BTreeMap<BudgetLineId, BudgetLine>,
         assumptions: &BTreeMap<AssumptionId, Assumption>,
         cost_centres: &BTreeMap<CostCentreId, CostCentre>,
         txns: &BTreeMap<TxnId, Txn>,
         ledger: &Ledger,
+        tickets: TicketPlanning,
     ) -> Result<Budget, MoneyError> {
+        let ticket_income =
+            planned_tickets(accounts, budget_lines, assumptions, tickets.average_price)?;
         // Linked amounts, displayed the way their category shows them: positive.
         let mut linked: BTreeMap<BudgetLineId, Cents> = BTreeMap::new();
         for line in txns.values().flat_map(|t| &t.lines) {
@@ -107,7 +173,12 @@ impl Budget {
         for b in budget_lines.values() {
             let category = accounts.get(&b.draft.category);
             let kind = category.map(|a| a.kind);
-            let estimate = b.draft.estimate.total(assumptions)?;
+            let estimate = match b.draft.estimate {
+                Estimate::TicketFees => tickets
+                    .rate
+                    .on(ticket_income.tickets, ticket_income.gross)?,
+                _ => b.draft.estimate.total(assumptions)?,
+            };
             let actual = linked.get(&b.id).copied().unwrap_or_default();
             let forecast = if b.draft.complete || category.is_some_and(follows_the_tickets) {
                 actual
@@ -226,6 +297,7 @@ impl Budget {
             expense,
             from_plan: result.forecast.checked_sub(result.estimate)?,
             result,
+            ticket_income,
         })
     }
 

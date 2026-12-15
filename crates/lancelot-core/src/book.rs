@@ -8,7 +8,7 @@ use serde::Serialize;
 use time::{Date, OffsetDateTime};
 use ts_rs::TS;
 
-use crate::budget::Budget;
+use crate::budget::{Budget, TicketPlanning};
 use crate::entry::{Entry, SettleDirection, TxnDraft, build_lines, txn_amount, txn_follows_rules};
 use crate::error::DomainError;
 use crate::iban::validate_bic;
@@ -299,6 +299,14 @@ impl Book {
                 return Err(bad("budget line with an invalid category or estimate"));
             }
             budget_lines.insert(b.id, b);
+        }
+        if budget_lines
+            .values()
+            .filter(|b| b.draft.estimate == Estimate::TicketFees)
+            .count()
+            > 1
+        {
+            return Err(bad("two budget lines plan the fees on ticket income"));
         }
 
         let mut txns = BTreeMap::new();
@@ -1007,6 +1015,7 @@ impl Book {
         self.change(|book| {
             let draft =
                 clean_budget_line(draft, &book.accounts, &book.cost_centres, &book.assumptions)?;
+            one_ticket_fees_line(&book.budget_lines, None, &draft)?;
             let id = BudgetLineId(book.next.budget_line);
             book.next.budget_line += 1;
             book.budget_lines.insert(id, BudgetLine { id, draft });
@@ -1024,6 +1033,7 @@ impl Book {
         self.change(|book| {
             let draft =
                 clean_budget_line(draft, &book.accounts, &book.cost_centres, &book.assumptions)?;
+            one_ticket_fees_line(&book.budget_lines, Some(id), &draft)?;
             let line = book
                 .budget_lines
                 .get(&id)
@@ -1260,6 +1270,10 @@ impl Book {
             &self.cost_centres,
             &self.txns,
             &self.ledger,
+            TicketPlanning {
+                rate: self.tickets.expected_fee,
+                average_price: average_price(&self.tiers),
+            },
         )?;
         self.payouts = payouts(self)?;
         self.profitability = if self.budget_lines.is_empty() || !self.ticket_settings.enabled {
@@ -1386,7 +1400,35 @@ fn clean_details(d: EventDetails) -> Result<EventDetails, DomainError> {
     })
 }
 
-/// A trimmed description, an income or expense category and an estimate that fits.
+/// The average price of the tiers that cost something, half-up to the cent.
+fn average_price(tiers: &BTreeMap<TierId, Tier>) -> Option<Cents> {
+    let prices: Vec<i64> = tiers
+        .values()
+        .map(|t| t.draft.price.get())
+        .filter(|p| *p > 0)
+        .collect();
+    let n = i64::try_from(prices.len()).ok().filter(|n| *n > 0)?;
+    let sum: i64 = prices.iter().sum();
+    Cents::new((sum * 2 + n) / (n * 2)).ok()
+}
+
+/// Fees on ticket income are planned by one line at most, or they would count twice.
+fn one_ticket_fees_line(
+    lines: &BTreeMap<BudgetLineId, BudgetLine>,
+    id: Option<BudgetLineId>,
+    draft: &BudgetLineDraft,
+) -> Result<(), DomainError> {
+    let other = lines
+        .values()
+        .any(|b| Some(b.id) != id && b.draft.estimate == Estimate::TicketFees);
+    if draft.estimate == Estimate::TicketFees && other {
+        return Err(DomainError::TicketFeesEstimate);
+    }
+    Ok(())
+}
+
+/// A trimmed description, an income or expense category and an estimate that fits. Fees on
+/// ticket income only on the ticket fees category.
 fn clean_budget_line(
     d: BudgetLineDraft,
     accounts: &BTreeMap<AccountId, Account>,
@@ -1434,6 +1476,11 @@ fn clean_budget_line(
             return Err(DomainError::NegativeAmount {
                 field: "estimate.unitPrice".into(),
             });
+        }
+        Estimate::TicketFees
+            if accounts.get(&d.category).and_then(|a| a.role) != Some(Role::TicketFees) =>
+        {
+            return Err(DomainError::TicketFeesEstimate);
         }
         _ => {}
     }

@@ -378,25 +378,25 @@ fn break_even_counts_tickets_overall_and_per_tier() {
     // 937,60 € at an average of 31,20 € is 30,05…
     assert_eq!(p.tickets, Some(31));
 
-    // Per tier, the price less the fee expected on a ticket: no method share is planned, so half
-    // are expected to pay without a fee and half by card, 1,25 % on average.
+    // Per tier, the price less the fee expected on a ticket: both tickets sold were paid by
+    // card, so the next one is expected to be too, at 2,5 %.
     assert_eq!(
         book.tickets().expected_fee,
         FeeRate {
             fixed: Cents::ZERO,
-            fee_bp: 125
+            fee_bp: 250
         }
     );
     let early = p.tiers.iter().find(|t| t.tier == early).unwrap();
     assert_eq!(
         (early.net_price, early.tickets, early.left),
-        (eur("24,69"), 38, None)
+        (eur("24,37"), 39, None)
     );
     // The quota of 10 has 8 places left: this tier alone cannot do it.
     let regular = p.tiers.iter().find(|t| t.tier == regular).unwrap();
     assert_eq!(
         (regular.net_price, regular.tickets, regular.left),
-        (eur("31,60"), 30, Some(8))
+        (eur("31,20"), 31, Some(8))
     );
 }
 
@@ -431,11 +431,12 @@ fn everything_refunded_falls_back_on_the_average_of_the_tiers() {
     import(&mut book, 2, &[]);
     book.resolve_conflict("1", regular, refund(1, 10_000, 3))
         .unwrap();
-    // The ticket brought in 32 € − 0,80 € − 32 €: nothing to take an average from.
+    // The ticket brought in 32 € − 0,80 € − 32 €: nothing to take an average from. The tiers
+    // bring in 24,37 € and 31,20 € after the card's 2,5 %.
     let p = book.profitability().unwrap();
     assert_eq!(book.tickets().total.net, eur("-0,80"));
     assert_eq!(p.gap, eur("1.000,80"));
-    assert_eq!(p.tickets, Some(36));
+    assert_eq!(p.tickets, Some(37));
 }
 
 /// A budget of 1.000 € and no tiers yet.
@@ -621,4 +622,100 @@ proptest! {
             prop_assert_eq!(p.tickets, Some(0));
         }
     }
+}
+
+// --- fees on ticket income -------------------------------------------------------------------
+
+fn line(category: AccountId, description: &str, estimate: Estimate) -> BudgetLineDraft {
+    BudgetLineDraft {
+        cost_centre: None,
+        category,
+        description: description.into(),
+        estimate,
+        complete: false,
+    }
+}
+
+#[test]
+fn fees_on_ticket_income_follow_the_income_lines_and_the_mix() {
+    let (mut book, _, _) = with_tiers();
+    let tickets = role(&book, Role::Tickets);
+    // 100 tickets at 25 €, and 640 € at the tiers' average of 28,50 €: 22,46 tickets.
+    book.add_budget_line(line(
+        tickets,
+        "Early birds",
+        Estimate::Quantity {
+            quantity: 100,
+            unit_price: eur("25"),
+            per: Vec::new(),
+        },
+    ))
+    .unwrap();
+    book.add_budget_line(line(
+        tickets,
+        "At the door",
+        Estimate::Amount { amount: eur("640") },
+    ))
+    .unwrap();
+    let fees = book.plan_ticket_fees().unwrap();
+    assert_eq!(
+        book.budget().ticket_income,
+        PlannedTickets {
+            tickets: 12_246,
+            gross: eur("3.140")
+        }
+    );
+    // Nothing sold or planned: half by card at 2,5 %, 1,25 % of 3.140 €.
+    assert_eq!(book.budget().line(fees).unwrap().estimate, eur("39,25"));
+
+    // A fixed 0,40 € on half the tickets adds 0,20 € × 122,46.
+    let card = book
+        .payment_methods()
+        .find(|m| m.draft.name == "Card")
+        .unwrap()
+        .clone();
+    book.update_payment_method(
+        card.id,
+        PaymentMethodDraft {
+            fixed: eur("0,40"),
+            ..card.draft
+        },
+    )
+    .unwrap();
+    assert_eq!(book.budget().line(fees).unwrap().estimate, eur("63,74"));
+
+    // Once tickets sell, the mix is what sold: Regular by card.
+    import(&mut book, 1, &[("1", "Regular")]);
+    assert!(book.tickets().fee_mix.actual);
+    assert_eq!(
+        book.tickets().expected_fee,
+        FeeRate {
+            fixed: eur("0,40"),
+            fee_bp: 250
+        }
+    );
+    // 0,40 € × 122,46 + 2,5 % of 3.140 € = 48,98 € + 78,50 €.
+    assert_eq!(book.budget().line(fees).unwrap().estimate, eur("127,48"));
+}
+
+#[test]
+fn fees_on_ticket_income_are_planned_once_on_the_fee_category() {
+    let (mut book, _, _) = with_tiers();
+    let kitchen = expense(&book, "Kitchen");
+    assert_eq!(
+        book.add_budget_line(line(kitchen, "Fees", Estimate::TicketFees)),
+        Err(DomainError::TicketFeesEstimate)
+    );
+    book.plan_ticket_fees().unwrap();
+    let fees = role(&book, Role::TicketFees);
+    assert_eq!(
+        book.plan_ticket_fees(),
+        Err(DomainError::TicketFeesEstimate)
+    );
+    assert_eq!(
+        book.add_budget_line(line(fees, "More fees", Estimate::TicketFees)),
+        Err(DomainError::TicketFeesEstimate)
+    );
+    // Without ticket income lines there is nothing to pay fees on.
+    assert_eq!(book.budget().expense.estimate, Cents::ZERO);
 }

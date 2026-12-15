@@ -10,7 +10,7 @@ use super::{Book, clean_details};
 use crate::error::DomainError;
 use crate::model::{
     Account, AccountId, AccountKind, Assumption, AssumptionId, BudgetLine, BudgetLineId,
-    CostCentreId, Estimate, Event, EventDetails,
+    CostCentreId, Estimate, Event, EventDetails, Role,
 };
 use crate::money::Currency;
 use crate::plugin::PluginScope;
@@ -163,7 +163,16 @@ impl Book {
                 continue;
             };
             let category = self.matching_category(source, account, summary);
-            if existing.contains(&(category, line.draft.description.to_lowercase())) {
+            // Fees on ticket income need the ticket fees category here, and are planned once.
+            let fees_elsewhere = line.draft.estimate == Estimate::TicketFees
+                && (self.accounts.get(&category).and_then(|a| a.role) != Some(Role::TicketFees)
+                    || self
+                        .budget_lines
+                        .values()
+                        .any(|b| b.draft.estimate == Estimate::TicketFees));
+            if fees_elsewhere
+                || existing.contains(&(category, line.draft.description.to_lowercase()))
+            {
                 summary.budget_lines_skipped += 1;
                 continue;
             }

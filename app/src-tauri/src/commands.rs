@@ -494,6 +494,11 @@ pub async fn shop_fee_set(state: State<'_, AppState>, fee: ShopFee) -> Result<Op
 }
 
 #[tauri::command]
+pub async fn ticket_fees_plan(state: State<'_, AppState>) -> Result<OpenEvent> {
+    with(&state, |s| s.change(|b| b.plan_ticket_fees()))
+}
+
+#[tauri::command]
 pub async fn planned_order_size_set(state: State<'_, AppState>, size: u32) -> Result<OpenEvent> {
     with(&state, |s| s.change(|b| b.set_planned_order_size(size)))
 }

@@ -1664,7 +1664,11 @@
           "forecast": 21600
         }
       }
-    ]
+    ],
+    "ticketIncome": {
+      "tickets": 26000,
+      "gross": 650000
+    }
   },
   "tickets": {
     "tiers": [],
@@ -1704,6 +1708,16 @@
     "expectedFee": {
       "fixed": 0,
       "feeBp": 0
+    },
+    "feeMix": {
+      "shares": [
+        {
+          "method": 1,
+          "shareBp": 0
+        }
+      ],
+      "orderSize": 100,
+      "actual": false
     },
     "paidWith": []
   },

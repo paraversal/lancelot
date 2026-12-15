@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { api } from '#lib/api/index.ts';
 import example from '#lib/api/fixtures/example-event.json';
 import type { EventSnapshot } from '#lib/api/generated/EventSnapshot.ts';
 import { furthestFromPlan, isOver, isWaiting } from '#lib/budget.ts';
 import { session } from '#lib/state/session.svelte.ts';
 import Page from './+page.svelte';
+import BudgetLinePanel from './BudgetLinePanel.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/state', () => ({ page: { url: new URL('http://x/event/budget') } }));
@@ -79,6 +81,82 @@ describe('The Budget page', () => {
 		);
 		expect(screen.getByText('New budget line')).toBeTruthy();
 		expect((screen.getByLabelText('Category') as HTMLInputElement).value).toBe(category.name);
+	});
+});
+
+describe('Fees on ticket income', () => {
+	/** PayPal's 0,39 € + 2,99 %, and a ticket fees category (99) with the fee line (98). */
+	const withFees = (line: boolean) => (s: EventSnapshot) => {
+		s.tickets.expectedFee = { fixed: 39, feeBp: 299 };
+		s.accounts.push({
+			...s.accounts.find((a) => a.kind === 'expense')!,
+			id: 99,
+			name: 'Ticket fees',
+			role: 'ticket_fees'
+		});
+		if (!line) return;
+		s.budgetLines.push({
+			id: 98,
+			category: 99,
+			description: 'Fees on ticket income',
+			estimate: { type: 'ticketFees' },
+			complete: false,
+			costCentre: null
+		});
+		s.budget.lines.push({ line: 98, estimate: 17204, actual: 0, forecast: 0, fromPlan: 0 });
+		s.budget.categories.push({
+			category: 99,
+			estimate: 17204,
+			actual: 0,
+			forecast: 0,
+			unbudgeted: 0
+		});
+	};
+
+	it('are offered while ticket income is planned without them', async () => {
+		open(withFees(false));
+		// 260 tickets bring in 6.500 €: 260 × 0,39 € + 2,99 % = 101,40 € + 194,35 €.
+		expect(
+			screen.getByText(/The ticket income lines plan 260 tickets/).textContent?.replace(/\s+/g, ' ')
+		).toContain('295,75 €');
+		const plan = vi.spyOn(api, 'planTicketFees').mockResolvedValue(session.event!);
+		await fireEvent.click(screen.getByRole('button', { name: 'Plan fees on ticket income' }));
+		expect(plan).toHaveBeenCalled();
+	});
+
+	it('show on their line as the fee per ticket, and are not offered twice', () => {
+		open(withFees(true));
+		expect(screen.queryByRole('button', { name: 'Plan fees on ticket income' })).toBeNull();
+		const formulas = [...document.querySelectorAll('.formula')].map((f) =>
+			f.textContent?.replace(/\s+/g, ' ')
+		);
+		expect(formulas).toContain('0,39 € + 2,99 % per ticket');
+	});
+
+	it('are an estimate of the ticket fees category, worked out from the income lines', async () => {
+		open(withFees(true));
+		const line = session.event!.snapshot.budgetLines.find((b) => b.id === 98)!;
+		render(BudgetLinePanel, { line, category: null, onclose: () => {} });
+		expect(
+			screen.getByRole('radio', { name: 'Fees on ticket income' }).getAttribute('aria-checked')
+		).toBe('true');
+		expect(screen.getByTestId('ticket-fees-basis').textContent?.replace(/\s+/g, ' ')).toContain(
+			'260 tickets planned as ticket income, 6.500,00 €, at an expected 0,39 € + 2,99 % each'
+		);
+		const update = vi.spyOn(api, 'updateBudgetLine').mockResolvedValue(session.event!);
+		await fireEvent.click(screen.getAllByRole('button', { name: /^Save/ }).at(-1)!);
+		await new Promise((r) => setTimeout(r));
+		expect(update).toHaveBeenCalledWith(
+			98,
+			expect.objectContaining({ estimate: { type: 'ticketFees' } })
+		);
+	});
+
+	it('are no estimate for other categories', () => {
+		open(withFees(false));
+		const line = session.event!.snapshot.budgetLines.find((b) => b.description === 'Hall rent')!;
+		render(BudgetLinePanel, { line, category: null, onclose: () => {} });
+		expect(screen.queryByRole('radio', { name: 'Fees on ticket income' })).toBeNull();
 	});
 });
 

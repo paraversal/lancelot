@@ -170,6 +170,7 @@ pub fn run(s: &mut Service, command: &str, a: &Value) -> Result<Value> {
         "budget_line_update" => two(s, a, ("id", "draft"), Book::update_budget_line),
 
         "budget_line_delete" => one(s, a, "id", Book::delete_budget_line),
+        "ticket_fees_plan" => json(s.change(|b| b.plan_ticket_fees())),
 
         "assumption_add" => {
             let name: String = arg(a, "name")?;

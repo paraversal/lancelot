@@ -242,11 +242,13 @@ class Describer {
 				const estimate =
 					v.estimate.type === 'amount'
 						? this.amount(v.estimate.amount)
-						: [
-								String(v.estimate.quantity),
-								...(v.estimate.per ?? []).map((a) => this.named('assumption', a)),
-								this.amount(v.estimate.unitPrice)
-							].join(' × ');
+						: v.estimate.type === 'ticketFees'
+							? 'Fees on ticket income'
+							: [
+									String(v.estimate.quantity),
+									...(v.estimate.per ?? []).map((a) => this.named('assumption', a)),
+									this.amount(v.estimate.unitPrice)
+								].join(' × ');
 				return {
 					noun: 'Budget line',
 					name: v.description,

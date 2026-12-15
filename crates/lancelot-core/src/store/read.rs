@@ -313,7 +313,8 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
 
     let mut per = budget_line_assumptions(conn)?;
     let mut stmt = conn.prepare(
-        "SELECT id, category_id, description, amount, quantity, unit_price, complete, cost_centre_id
+        "SELECT id, category_id, description, amount, quantity, unit_price, complete, cost_centre_id,
+                ticket_fees
          FROM budget_line ORDER BY id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -326,12 +327,20 @@ pub(crate) fn parts(conn: &Connection) -> Result<BookParts, StoreError> {
             r.get::<_, Option<i64>>(5)?,
             r.get::<_, bool>(6)?,
             r.get::<_, Option<i64>>(7)?,
+            r.get::<_, bool>(8)?,
         ))
     })?;
     let mut budget_lines = Vec::new();
     for row in rows {
-        let (id, category, description, amount, quantity, unit_price, complete, cost_centre) = row?;
+        let (id, category, description, amount, quantity, unit_price, complete, cost_centre, fees) =
+            row?;
         let estimate = match (amount, quantity, unit_price) {
+            (Some(0), None, None) if fees => Estimate::TicketFees,
+            _ if fees => {
+                return Err(StoreError::corrupt(format!(
+                    "budget line {id} plans ticket fees with an estimate of its own"
+                )));
+            }
             (Some(amount), None, None) => Estimate::Amount {
                 amount: cents(amount)?,
             },

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One ticket tier (R-TKT-1, R-TKT-2): name, price, quota and the other names the sheet uses for
-	// it. Fees belong to the payment methods. Below, what it sold and earned. A tier with imported or
+	// it. Fees belong to the payment methods: the form shows what one ticket is expected to pay, in
+	// all and per method. Below, what it sold and earned. A tier with imported or
 	// sold tickets cannot be deleted.
 	import { untrack } from 'svelte';
 	import { api, ApiError } from '#lib/api/index.ts';
@@ -15,7 +16,7 @@
 	import TextField from '#lib/components/TextField.svelte';
 	import { formatAmount } from '#lib/format.ts';
 	import { session } from '#lib/state/session.svelte.ts';
-	import { parseCount } from '#lib/tickets.ts';
+	import { expectedRate, feeOn, parseCount } from '#lib/tickets.ts';
 
 	let {
 		id,
@@ -50,6 +51,22 @@
 	const clean = values();
 	let confirming = $state(false);
 	let error = $state<{ field: string | null; message: string } | null>(null);
+
+	// What one ticket at the typed price is expected to pay, as the planning figures count it.
+	const tickets = $derived(snapshot.tickets);
+	const expectedFee = $derived(price !== null && price > 0 ? feeOn(tickets.expectedFee, price) : 0);
+	const perMethod = $derived.by(() => {
+		const p = price;
+		if (p === null || p <= 0 || tickets.methods.length < 2) return [];
+		return tickets.methods.map((m) => ({
+			id: m.id,
+			name: m.name,
+			fee: feeOn(
+				expectedRate([m], snapshot.ticketSettings.shopFee, {}, tickets.feeMix.orderSize),
+				p
+			)
+		}));
+	});
 
 	const fieldError = (field: string) => (error?.field?.startsWith(field) ? error.message : null);
 	const inUse = $derived(
@@ -144,6 +161,24 @@
 		<NamesField {name} bind:aliases bind:alias error={fieldError('aliases')} />
 	</fieldset>
 
+	{#if price !== null && price > 0 && !priceInvalid}
+		<div class="figures" role="group" aria-label="Per ticket">
+			<div class="line">
+				<span>Expected fee per ticket</span><span
+					>{expectedFee ? formatAmount(-expectedFee, format) : '–'}</span
+				>
+			</div>
+			{#each perMethod as m (m.id)}
+				<div class="line method">
+					<span>Paid with {m.name}</span><span>{m.fee ? formatAmount(-m.fee, format) : '–'}</span>
+				</div>
+			{/each}
+			<div class="line net">
+				<span>Net per ticket</span><span>{formatAmount(price - expectedFee, format)}</span>
+			</div>
+		</div>
+	{/if}
+
 	{#if error && !['name', 'price', 'quota', 'aliases'].some((f) => error?.field?.startsWith(f))}
 		<p class="form-error">{error.message}</p>
 	{/if}
@@ -228,6 +263,11 @@
 
 	.line span:last-child {
 		color: var(--color-ink);
+	}
+
+	.line.method {
+		padding-left: var(--spacing-3);
+		min-height: 24px;
 	}
 
 	.unresolved {

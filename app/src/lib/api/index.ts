@@ -231,6 +231,8 @@ export const api = {
 	setShopFee: (fee: ShopFee) => call<OpenEvent>('shop_fee_set', { fee }),
 	/** Planned tickets per order, in hundredths: 150 is 1,5. */
 	setPlannedOrderSize: (size: number) => call<OpenEvent>('planned_order_size_set', { size }),
+	/** Adds the budget line of fees on ticket income, on the ticket fees category (R-BUD-1). */
+	planTicketFees: () => call<OpenEvent>('ticket_fees_plan'),
 	/** Reads a ticket sheet (path) with the event's columns; changes nothing. */
 	previewTickets: (batch: TicketBatch, date: string) =>
 		call<ImportPreview>('tickets_preview', { batch, date }),

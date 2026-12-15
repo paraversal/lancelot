@@ -82,6 +82,8 @@ pub enum DomainError {
     FeeTooHigh,
     #[error("the planned share must be at most 100 %")]
     ShareTooHigh,
+    #[error("fees on ticket income are planned once, on the ticket fees category")]
+    TicketFeesEstimate,
     #[error("choose the account the money of this payment method arrives in")]
     NoTicketAccount,
     #[error("unknown payment method")]
@@ -173,6 +175,7 @@ impl DomainError {
             DomainError::NegativeCashCount => "negative_cash_count",
             DomainError::FeeTooHigh => "fee_too_high",
             DomainError::ShareTooHigh => "share_too_high",
+            DomainError::TicketFeesEstimate => "ticket_fees_estimate",
             DomainError::NoTicketAccount => "no_ticket_account",
             DomainError::UnknownMethod => "unknown_method",
             DomainError::MethodInUse => "method_in_use",
@@ -220,6 +223,7 @@ impl DomainError {
             DomainError::SplitMismatch => Some("lines"),
             DomainError::FeeTooHigh => Some("feeBp"),
             DomainError::ShareTooHigh => Some("plannedBp"),
+            DomainError::TicketFeesEstimate => Some("estimate"),
             DomainError::UnknownTier => Some("tier"),
             DomainError::UnknownMethod => Some("method"),
             DomainError::UnknownOrder => Some("order"),

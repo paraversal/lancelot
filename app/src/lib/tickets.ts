@@ -4,8 +4,11 @@ import type { AccountId } from './api/generated/AccountId';
 import type { Cents } from './api/generated/Cents';
 import type { ChargedPer } from './api/generated/ChargedPer';
 import type { EventSnapshot } from './api/generated/EventSnapshot';
+import type { FeeRate } from './api/generated/FeeRate';
 import type { MethodFigures } from './api/generated/MethodFigures';
+import type { PaymentMethod } from './api/generated/PaymentMethod';
 import type { PaymentMethodDraft } from './api/generated/PaymentMethodDraft';
+import type { ShopFee } from './api/generated/ShopFee';
 import type { NumberFormat } from './api/generated/NumberFormat';
 import type { SalesPoint } from './api/generated/SalesPoint';
 import type { TierFigures } from './api/generated/TierFigures';
@@ -174,3 +177,77 @@ export function totalQuota(tiers: TierFigures[]): number | null {
 export function labelStep(count: number, width: number, labelWidth = 48): number {
 	return Math.max(1, Math.ceil(count / Math.max(1, Math.floor(width / labelWidth))));
 }
+
+/** Hundredths as a number without trailing zeros: `1,5` (De) or `122.46` (En). */
+export function formatHundredths(n: number, format: NumberFormat): string {
+	const text = String(n / 100);
+	return format === 'de' ? text.replace('.', ',') : text;
+}
+
+/** `1,5` or `1.5` tickets per order as hundredths; null when it is not a count of at least 1. */
+export function parseOrderSize(input: string): number | null {
+	const m = input.trim().match(/^(\d{1,4})(?:[.,](\d{1,2}))?$/);
+	if (!m) return null;
+	const size = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+	return size >= 100 ? size : null;
+}
+
+// The fee rules below repeat the core's (`payments.rs`) for figures that are only shown while
+// something is tried: the planned shares as they are typed, and What if. Every figure that is
+// kept comes from the core.
+
+const halfUp = (n: number, d: number) => Math.floor((n * 2 + d) / (d * 2));
+
+/** The fee on one ticket at `price`, as `FeeRate::fee`. A free ticket pays none. */
+export const feeOn = (rate: FeeRate, price: Cents) =>
+	price > 0 ? rate.fixed + halfUp(price * rate.feeBp, 10000) : 0;
+
+/** The fee on `tickets` hundredths that bring in `gross`, as `FeeRate::on`. */
+export const feeOnPlan = (rate: FeeRate, tickets: number, gross: Cents) =>
+	halfUp(rate.fixed * tickets * 100 + gross * rate.feeBp, 10000);
+
+/** A method's fee terms, without what a plugin needn't see. */
+export type MethodTerms = Pick<PaymentMethod, 'id' | 'fixed' | 'feeBp' | 'chargedPer'>;
+
+/**
+ * The expected fee per ticket for a mix, as `expected_rate`: the shop fee plus each method's fee
+ * weighted by its share, a fixed fee per order spread over the tickets per order (hundredths).
+ */
+export function expectedRate(
+	methods: MethodTerms[],
+	shop: ShopFee,
+	shares: Record<number, number>,
+	orderSize: number
+): FeeRate {
+	const weight = (m: MethodTerms) => shares[m.id] ?? 0;
+	const total = methods.reduce((n, m) => n + weight(m), 0);
+	const size = Math.max(100, orderSize);
+	let fixed = 0;
+	let bp = 0;
+	for (const m of methods) {
+		const [num, den] = total === 0 ? [1, methods.length] : [weight(m), total];
+		const perTicket =
+			m.chargedPer === 'order' ? Math.floor((m.fixed * 100 * 100) / size) : m.fixed * 100;
+		fixed += Math.floor((perTicket * num) / den);
+		bp += Math.floor((m.feeBp * 100 * num) / den);
+	}
+	return {
+		fixed: Math.floor((fixed + 50) / 100) + shop.fixed,
+		feeBp: Math.floor((bp + 50) / 100) + shop.feeBp
+	};
+}
+
+/** The average price of the tiers that cost something, as the budget plans with; null without. */
+export function averagePrice(tiers: TierFigures[]): Cents | null {
+	const prices = tiers.map((t) => t.price).filter((p) => p > 0);
+	return prices.length
+		? halfUp(
+				prices.reduce((n, p) => n + p, 0),
+				prices.length
+			)
+		: null;
+}
+
+/** One method's fee per ticket at the order size, without the shop fee. */
+export const methodRate = (m: MethodTerms, orderSize: number) =>
+	expectedRate([m], { fixed: 0, feeBp: 0 }, {}, orderSize);

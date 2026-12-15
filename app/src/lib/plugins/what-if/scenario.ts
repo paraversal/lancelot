@@ -1,6 +1,14 @@
 // What a scenario does to the forecast. Its figures are informational and never reach the ledger
 // or the file (technical design §10). All amounts are integer cents.
-import type { AccountView, Assumption, Budget, BudgetLine, FeeRate, TierFigures } from '../api';
+import type {
+	AccountView,
+	Assumption,
+	Budget,
+	BudgetLine,
+	FeeMixView,
+	FeeRate,
+	TierFigures
+} from '../api';
 
 export type TierKnob = {
 	id: number;
@@ -67,9 +75,81 @@ export type Scenario = {
 	assumption: Record<number, number>;
 	/** Another unit price per scaled line. */
 	unit: Record<number, number>;
+	/** Another share per payment method, in basis points relative to the others. */
+	share: Record<number, number>;
+	/** Other tickets per order, in hundredths, under the key 0. */
+	orders: Record<number, number>;
 };
 
-export const NOTHING: Scenario = { more: {}, price: {}, category: {}, assumption: {}, unit: {} };
+export const NOTHING: Scenario = {
+	more: {},
+	price: {},
+	category: {},
+	assumption: {},
+	unit: {},
+	share: {},
+	orders: {}
+};
+
+/** How tickets are paid: the methods' shares and the tickets per order to try other values of. */
+export type FeeKnob = FeeMixView & {
+	/** Whether orders have more than one ticket: false without order IDs. */
+	orderIds: boolean;
+	/** The fee expected now. */
+	base: FeeRate;
+	/** The fee for other shares and tickets per order, from the app. */
+	rate: (shares: Record<number, number>, orderSize: number) => FeeRate;
+	/** While planning, the tickets the budget's fees on ticket income are worked out from. */
+	planned: { tickets: number; gross: number } | null;
+	maxOrderSize: number;
+};
+
+/** The payment mix to try, or null when there is nothing in it to change. */
+export function feeKnob(
+	mix: FeeMixView,
+	orderIds: boolean | null,
+	base: FeeRate,
+	rate: FeeKnob['rate'],
+	planned: FeeKnob['planned']
+): FeeKnob | null {
+	// Only what changes the fee is offered: methods with different fees, and orders when a fixed
+	// fee is charged per order.
+	const alone = mix.methods.map((m) => rate({ [m.id]: 1 }, mix.orderSize));
+	const mixMatters = alone.some((r) => r.fixed !== alone[0].fixed || r.feeBp !== alone[0].feeBp);
+	const all = Object.fromEntries(mix.methods.map((m) => [m.id, 1]));
+	const withOrders = orderIds !== false && rate(all, 100).fixed !== rate(all, 1000).fixed;
+	if (!mixMatters && !withOrders) return null;
+	// Shares that are all 0 count equally: shown as equal parts, so the sliders start somewhere.
+	const methods = mix.methods.every((m) => m.shareBp === 0)
+		? mix.methods.map((m) => ({ ...m, shareBp: Math.round(10000 / mix.methods.length) }))
+		: mix.methods;
+	return {
+		...mix,
+		methods: mixMatters ? methods : [],
+		orderIds: withOrders,
+		base,
+		rate,
+		planned,
+		maxOrderSize: Math.max(500, mix.orderSize * 2)
+	};
+}
+
+export const shareOf = (knob: FeeKnob, s: Scenario, method: number) =>
+	clamp(s.share[method] ?? knob.methods.find((m) => m.id === method)?.shareBp ?? 0, 0, 10000);
+
+export const orderSizeOf = (knob: FeeKnob, s: Scenario) =>
+	knob.orderIds ? clamp(s.orders[0] ?? knob.orderSize, 100, knob.maxOrderSize) : 100;
+
+/** The expected fee per ticket in the scenario. */
+export function rateOf(knob: FeeKnob, s: Scenario): FeeRate {
+	if (!Object.keys(s.share).length && !Object.keys(s.orders).length) return knob.base;
+	const shares = Object.fromEntries(knob.methods.map((m) => [m.id, shareOf(knob, s, m.id)]));
+	return knob.rate(shares, orderSizeOf(knob, s));
+}
+
+/** The fee on many tickets at once, as the budget's fees on ticket income: `tickets` in hundredths. */
+export const feeOnPlan = (fee: FeeRate, tickets: number, gross: number) =>
+	Math.floor((fee.fixed * tickets * 100 + gross * fee.feeBp + 5000) / 10000);
 
 /**
  * Before anything is booked or sold, the forecast only counts the expenses: income counts once it
@@ -245,6 +325,8 @@ export type Bridge = {
 	tickets: number;
 	/** What other prices change on those tickets. */
 	prices: number;
+	/** What another payment mix saves or costs in fees, on the tickets still to sell. */
+	fees: number;
 	/** What other values of the assumptions do to the lines that scale with them. */
 	assumptions: number;
 	income: number;
@@ -258,16 +340,25 @@ export function bridge(
 	tiers: TierKnob[],
 	categories: CategoryKnob[],
 	s: Scenario,
-	scaled: Scaled = UNSCALED
+	scaled: Scaled = UNSCALED,
+	fee: FeeKnob | null = null
 ): Bridge {
 	let tickets = 0;
 	let prices = 0;
+	let fees = 0;
+	const rate = fee ? rateOf(fee, s) : null;
 	for (const t of tiers) {
 		const more = moreOf(t, s);
 		const before = netPrice(t.price, t.fee);
+		const price = tierPrice(t, s);
 		tickets += more * before;
-		prices += more * (netPrice(tierPrice(t, s), t.fee) - before);
+		prices += more * (netPrice(price, t.fee) - before);
+		if (rate) fees += more * (netPrice(price, rate) - netPrice(price, t.fee));
 	}
+	if (fee?.planned && rate)
+		fees +=
+			feeOnPlan(fee.base, fee.planned.tickets, fee.planned.gross) -
+			feeOnPlan(rate, fee.planned.tickets, fee.planned.gross);
 	let income = 0;
 	let expenses = 0;
 	for (const c of categories) {
@@ -287,10 +378,11 @@ export function bridge(
 		forecast,
 		tickets,
 		prices,
+		fees,
 		assumptions,
 		income,
 		expenses,
-		result: forecast + tickets + prices + assumptions + income + expenses
+		result: forecast + tickets + prices + fees + assumptions + income + expenses
 	};
 }
 
@@ -300,8 +392,9 @@ export const outcome = (
 	tiers: TierKnob[],
 	categories: CategoryKnob[],
 	s: Scenario,
-	scaled: Scaled = UNSCALED
-) => bridge(forecast, tiers, categories, s, scaled).result;
+	scaled: Scaled = UNSCALED,
+	fee: FeeKnob | null = null
+) => bridge(forecast, tiers, categories, s, scaled, fee).result;
 
 function omit(record: Record<number, number>, id: number) {
 	const copy = { ...record };
@@ -317,7 +410,8 @@ export function changes(
 	tiers: TierKnob[],
 	categories: CategoryKnob[],
 	s: Scenario,
-	scaled: Scaled = UNSCALED
+	scaled: Scaled = UNSCALED,
+	fee: FeeKnob | null = null
 ): Change[] {
 	const out: Change[] = [];
 	for (const t of tiers) {
@@ -339,11 +433,20 @@ export function changes(
 		const price = unitPrice(l, s);
 		if (price !== l.unitPrice) out.push({ part: 'unit', id: l.id, name: l.name, value: price });
 	}
+	if (fee) {
+		// The shares move together, so they are one change.
+		if (fee.methods.some((m) => shareOf(fee, s, m.id) !== m.shareBp))
+			out.push({ part: 'share', id: 0, name: 'Paid with', value: 0 });
+		const size = orderSizeOf(fee, s);
+		if (size !== fee.orderSize)
+			out.push({ part: 'orders', id: 0, name: 'Tickets per order', value: size });
+	}
 	return out;
 }
 
 /** The scenario without one of its changes. */
 export function undo(s: Scenario, part: keyof Scenario, id: number): Scenario {
+	if (part === 'share') return { ...s, share: {} };
 	return { ...s, [part]: omit(s[part], id) };
 }
 

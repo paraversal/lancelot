@@ -4,6 +4,7 @@ import { chooseFile } from '../api/dialogs';
 import { api } from '../api/index';
 import { onFileDrop } from '../dragdrop';
 import { session } from '../state/session.svelte';
+import { expectedRate } from '../tickets';
 import type { EntryProposal, PluginContext } from './api';
 import { plugins } from './registry';
 import { dataSources, optionalFields, sourceId } from './sources.svelte';
@@ -71,6 +72,22 @@ export function pluginContext(id: string): PluginContext {
 		},
 		get expectedFee() {
 			return snapshot().tickets.expectedFee;
+		},
+		get feeMix() {
+			const t = snapshot().tickets;
+			return {
+				methods: t.methods.map((m) => ({
+					id: m.id,
+					name: m.name,
+					shareBp: t.feeMix.shares.find((s) => s.method === m.id)?.shareBp ?? 0
+				})),
+				orderSize: t.feeMix.orderSize,
+				actual: t.feeMix.actual
+			};
+		},
+		feeRate(shares, orderSize) {
+			const s = snapshot();
+			return expectedRate(s.tickets.methods, s.ticketSettings.shopFee, shares, orderSize);
 		},
 		get records() {
 			return snapshot().pluginRecords.filter((r) => r.plugin === id && r.key !== OFF_KEY);

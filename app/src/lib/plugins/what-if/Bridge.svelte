@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type Part = 'tickets' | 'assumptions' | 'income' | 'expenses';
+	export type Part = 'tickets' | 'fees' | 'assumptions' | 'income' | 'expenses';
 </script>
 
 <script lang="ts">
@@ -49,6 +49,7 @@
 		const steps: [string, number, Part][] = [
 			['Tickets', f.tickets, 'tickets'],
 			['Prices', f.prices, 'tickets'],
+			['Fees', f.fees, 'fees'],
 			['Assumptions', f.assumptions, 'assumptions'],
 			['Income', f.income, 'income'],
 			['Expenses', f.expenses, 'expenses']

@@ -7,8 +7,8 @@ use time::{Date, OffsetDateTime};
 use super::{Book, NextIds, clean};
 use crate::error::DomainError;
 use crate::model::{
-    Account, AccountId, AccountKind, CancellationId, ImportId, Line, ManualSaleId, MethodId,
-    Origin, Role, TierId, Txn, TxnId, TxnKind,
+    Account, AccountId, AccountKind, BudgetLine, BudgetLineDraft, BudgetLineId, CancellationId,
+    Estimate, ImportId, Line, ManualSaleId, MethodId, Origin, Role, TierId, Txn, TxnId, TxnKind,
 };
 use crate::money::{BP_FULL, Cents};
 use crate::payments::{
@@ -279,6 +279,41 @@ impl Book {
             }
             book.ticket_settings.planned_order_size = size;
             Ok(())
+        })
+    }
+
+    /// Plans the fees on ticket income (R-BUD-1): a budget line on the ticket fees category,
+    /// made if needed, whose estimate is the expected fee on the ticket income lines. Refused
+    /// while tickets are off or such a line exists.
+    pub fn plan_ticket_fees(&mut self) -> Result<BudgetLineId, DomainError> {
+        self.change(|book| {
+            if !book.ticket_settings.enabled {
+                return Err(DomainError::TicketsOff);
+            }
+            if book
+                .budget_lines
+                .values()
+                .any(|b| b.draft.estimate == Estimate::TicketFees)
+            {
+                return Err(DomainError::TicketFeesEstimate);
+            }
+            let category = book.ticket_fees_account();
+            let id = BudgetLineId(book.next.budget_line);
+            book.next.budget_line += 1;
+            book.budget_lines.insert(
+                id,
+                BudgetLine {
+                    id,
+                    draft: BudgetLineDraft {
+                        category,
+                        description: "Fees on ticket income".into(),
+                        estimate: Estimate::TicketFees,
+                        complete: false,
+                        cost_centre: None,
+                    },
+                },
+            );
+            Ok(id)
         })
     }
 

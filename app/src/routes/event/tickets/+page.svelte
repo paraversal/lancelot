@@ -24,9 +24,12 @@
 	import { plugins } from '#lib/plugins/registry.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import {
+		averagePrice,
 		conflictCount,
+		feeOn,
 		formatFee,
 		methodFee,
+		methodRate,
 		orderName,
 		otherTicketIncome,
 		shortDay
@@ -36,6 +39,7 @@
 	import ImportPanel from './ImportPanel.svelte';
 	import MethodPanel from './MethodPanel.svelte';
 	import SalePanel from './SalePanel.svelte';
+	import MixPanel from './MixPanel.svelte';
 	import ShopFeePanel from './ShopFeePanel.svelte';
 	import TierPanel from './TierPanel.svelte';
 
@@ -45,6 +49,7 @@
 	const latest = $derived(tickets.imports.at(-1) ?? null);
 	const conflicts = $derived(conflictCount(tickets));
 	const otherIncome = $derived(otherTicketIncome(snapshot));
+	const average = $derived(averagePrice(tickets.tiers));
 	const ticketCategory = $derived(snapshot.accounts.find((a) => a.role === 'tickets')?.id);
 
 	type Open =
@@ -53,7 +58,8 @@
 		| { type: 'sale'; id: ManualSaleId | null }
 		| { type: 'cancellation'; id: CancellationId | null }
 		| { type: 'method'; id: MethodId | null; name?: string; then?: TicketBatch | null }
-		| { type: 'shop' };
+		| { type: 'shop' }
+		| { type: 'mix' };
 	let panel = $state<Open | null>(null);
 	let panelKey = $state(0);
 	/** A plugin's own panel. It takes the place of the page's. */
@@ -305,6 +311,16 @@
 									<span class="tag">default</span>
 								{/if}
 								<span class="detail">{methodFee(m, format)}</span>
+								{#if average && (m.fixed || m.feeBp)}
+									<span class="detail"
+										>{formatFee(
+											Math.round(
+												(feeOn(methodRate(m, tickets.feeMix.orderSize), average) * 10000) / average
+											),
+											format
+										)} at {formatAmount(average, format)}</span
+									>
+								{/if}
 							</span>
 							<span class="num">{m.fees ? formatAmount(-m.fees, format) : '–'}</span>
 						</button>
@@ -331,6 +347,21 @@
 								>{snapshot.ticketSettings.shopFee.fixed || snapshot.ticketSettings.shopFee.feeBp
 									? `${methodFee(snapshot.ticketSettings.shopFee, format)} per sheet ticket`
 									: 'None'}</span
+							>
+						</span>
+					</button>
+					<button
+						type="button"
+						class="row method"
+						class:selected={panel?.type === 'mix'}
+						onclick={() => show({ type: 'mix' })}
+					>
+						<span class="name">
+							<span class="label">Expected fee</span>
+							<span class="detail"
+								>{methodFee(tickets.expectedFee, format)} per ticket · {tickets.feeMix.actual
+									? 'as sold so far'
+									: 'as planned'}</span
 							>
 						</span>
 					</button>
@@ -389,6 +420,8 @@
 			/>
 		{:else if panel?.type === 'shop'}
 			<ShopFeePanel onclose={() => show(null)} />
+		{:else if panel?.type === 'mix'}
+			<MixPanel onclose={() => show(null)} />
 		{/if}
 	{/key}
 	{@render pluginPanel?.()}

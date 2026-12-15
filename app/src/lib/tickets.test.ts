@@ -7,13 +7,18 @@ import type { TierFigures } from './api/generated/TierFigures';
 import type { Tickets } from './api/generated/Tickets';
 import {
 	conflictCount,
+	expectedRate,
 	feeInput,
+	feeOn,
+	feeOnPlan,
+	formatHundredths,
 	formatFee,
 	labelStep,
 	methodFee,
 	otherTicketIncome,
 	parseCount,
 	parseFee,
+	parseOrderSize,
 	salesBars,
 	totalQuota
 } from './tickets';
@@ -161,5 +166,45 @@ describe("a payment method's fee", () => {
 
 	it('leaves out what it is charged on when it is not given', () => {
 		expect(plain(methodFee({ fixed: 0, feeBp: 200 }, 'de'))).toBe('2 %');
+	});
+});
+
+describe('fees as the core works them out', () => {
+	const paypal = { id: 1, fixed: 39, feeBp: 299, chargedPer: 'order' as const };
+	const transfer = { id: 2, fixed: 0, feeBp: 0, chargedPer: 'order' as const };
+	const noShop = { fixed: 0, feeBp: 0 };
+
+	it('weights the methods by their shares and spreads a fixed fee over the order', () => {
+		// The same figures as payments.rs.
+		const planned = { 1: 7000, 2: 3000 };
+		expect(expectedRate([paypal, transfer], noShop, planned, 200)).toEqual({
+			fixed: 14,
+			feeBp: 209
+		});
+		expect(expectedRate([paypal, transfer], noShop, planned, 100).fixed).toBe(27);
+		expect(expectedRate([paypal, transfer], noShop, { 1: 3333, 2: 6667 }, 150)).toEqual({
+			fixed: 9,
+			feeBp: 100
+		});
+		// No shares: the methods count equally. The shop fee comes on top.
+		expect(expectedRate([paypal, transfer], { fixed: 10, feeBp: 50 }, {}, 100)).toEqual({
+			fixed: 30,
+			feeBp: 200
+		});
+	});
+
+	it('rounds a fee half-up, once for many tickets', () => {
+		expect(feeOn({ fixed: 0, feeBp: 250 }, 2500)).toBe(63);
+		expect(feeOn({ fixed: 40, feeBp: 250 }, 0)).toBe(0);
+		expect(feeOnPlan({ fixed: 20, feeBp: 299 }, 250, 3750)).toBe(162);
+	});
+
+	it('reads and writes tickets per order', () => {
+		expect(parseOrderSize('1,5')).toBe(150);
+		expect(parseOrderSize('2')).toBe(200);
+		expect(parseOrderSize('0,5')).toBeNull();
+		expect(parseOrderSize('x')).toBeNull();
+		expect(formatHundredths(150, 'de')).toBe('1,5');
+		expect(formatHundredths(12246, 'en')).toBe('122.46');
 	});
 });

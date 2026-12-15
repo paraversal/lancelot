@@ -317,8 +317,10 @@ pub(crate) fn persist<'a>(
         |b| b.budget_lines().map(|l| (l.id.0, l)),
         |id, b| {
             let d = &b.draft;
+            let ticket_fees = d.estimate == Estimate::TicketFees;
             let (amount, quantity, unit_price, per) = match &d.estimate {
                 Estimate::Amount { amount } => (Some(amount.get()), None, None, &[][..]),
+                Estimate::TicketFees => (Some(0), None, None, &[][..]),
                 Estimate::Quantity {
                     quantity,
                     unit_price,
@@ -331,13 +333,13 @@ pub(crate) fn persist<'a>(
                 ),
             };
             conn.execute(
-                        "INSERT INTO budget_line (id, category_id, description, amount, quantity, unit_price, complete, cost_centre_id)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                        "INSERT INTO budget_line (id, category_id, description, amount, quantity, unit_price, complete, cost_centre_id, ticket_fees)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                          ON CONFLICT (id) DO UPDATE SET
                            category_id = excluded.category_id, description = excluded.description,
                            amount = excluded.amount, quantity = excluded.quantity,
                            unit_price = excluded.unit_price, complete = excluded.complete,
-                           cost_centre_id = excluded.cost_centre_id",
+                           cost_centre_id = excluded.cost_centre_id, ticket_fees = excluded.ticket_fees",
                         params![
                             id,
                             d.category.0,
@@ -346,7 +348,8 @@ pub(crate) fn persist<'a>(
                             quantity,
                             unit_price,
                             d.complete,
-                            d.cost_centre.map(|c| c.0)
+                            d.cost_centre.map(|c| c.0),
+                            ticket_fees
                         ],
                     )?;
             conn.execute(

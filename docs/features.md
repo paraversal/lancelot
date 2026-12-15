@@ -58,6 +58,7 @@ No real event has been run in the app yet. That is the next test on the roadmap:
 
 - Budget lines as an amount, as count × unit price, or as a price per assumption (`Guests × 4,00 €`), each of which can be marked complete (R-BUD-1).
 - Assumptions such as `Guests 250` or `Days 3`, edited in place above the table. A line can cost a price per assumption, `Guests × 4,00 €` or `Guests × Days × 4,50 €`, and a count can be multiplied by them too, `2 × Guests × 4,50 €`, so changing one changes every line that scales with it. The table shows each such line's formula, the line's panel previews the total as it is made up, and an assumption can only be deleted while no line uses it (R-BUD-6).
+- Fees on ticket income: a line on the Ticket fees category whose estimate is the expected fee on the tickets the ticket income lines plan for. The page offers it while ticket income is planned without it (R-BUD-1).
 - Plan against actual per line, category and cost centre, and in total, with what isn't budgeted (R-BUD-3).
 - A cautious forecast of the result, on the Budget page and the Overview (R-BUD-4).
 - How far the forecast is from the plan, and the three lines furthest from it, each opening the line.
@@ -78,6 +79,7 @@ Optional per event, and switched off in Settings while the event has no tiers (R
 - Manual cancellations on an order or a manual sale, and a choice of who pays the refund (R-TKT-14, R-TKT-15).
 - A sales chart over the imports, by places or net income, against the quota (R-TKT-8).
 - Break-even: the amount missing and about how many tickets close it, overall and per tier, with the places left (R-TKT-9).
+- An expected fee per ticket, from how tickets sold so far were paid, or from each payment method's planned share and the planned tickets per order before anything sold. The tier form shows it with the net per ticket and the fee per method, and each method its rate at the tiers' average price.
 - Income typed into the Tickets category by hand shows as its own line, counted in Ticket income and leading to the category in the ledger. It adds no tickets to the tiers.
 
 ## Cost centres
@@ -104,7 +106,7 @@ Built-in features switched per event in Settings. Each shows in a marked frame, 
 
 **Ticket API** pulls tickets from a data source into the same review, with order IDs or, with the Order field left blank, without (R-TKT-3). An optional Payment field names each ticket's payment method. Not yet tried with a real provider.
 
-**What if** tries ideas against the forecast on the Budget page, or against the plan while nothing is booked or sold yet, with ticket income as budgeted. Folded, it shows the result they lead to; opened, a bridge shows how the forecast becomes that result, ticket by ticket, price, income and expenses, against a line at zero. Each tier is a row of its places, where a click on a free one sells up to it and steppers change the count and the price of the tickets still to sell; each assumption is a slider, with the lines that scale with it below and their unit prices, which step or open to be typed; each category is a bar on one shared scale, dragged to a new figure or typed, which can't go below what is booked. Every change shows as a chip that undoes it alone. Nothing is saved, and nothing it shows reaches the ledger.
+**What if** tries ideas against the forecast on the Budget page, or against the plan while nothing is booked or sold yet, with ticket income as budgeted. Folded, it shows the result they lead to; opened, a bridge shows how the forecast becomes that result, ticket by ticket, price, income and expenses, against a line at zero. Each tier is a row of its places, where a click on a free one sells up to it and steppers change the count and the price of the tickets still to sell; each assumption is a slider, with the lines that scale with it below and their unit prices, which step or open to be typed; each category is a bar on one shared scale, dragged to a new figure or typed, which can't go below what is booked; the payment methods' shares and the tickets per order are sliders where they change the fee, with what that saves or costs as its own bar. Every change shows as a chip that undoes it alone. Nothing is saved, and nothing it shows reaches the ledger.
 
 **Cash box count** adds up notes and coins under both amounts when counting a cash account, and fills in the amount. The pieces are kept when the count is saved, and say so if the amount is changed afterwards. The notes and coins follow the event's currency (EUR, USD, GBP or CHF) and are shown apart; a group can also add custom denominations for packed money, such as a roll of coins, which sit apart from them and which a template copies.
 

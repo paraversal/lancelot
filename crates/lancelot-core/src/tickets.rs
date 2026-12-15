@@ -19,7 +19,9 @@ use crate::model::{
     AccountId, CancellationId, ImportId, ManualSaleId, MethodId, OpenItem, Origin, TierId, TxnId,
 };
 use crate::money::{Cents, MoneyError, percent_bp, try_sum};
-use crate::payments::{FeeRate, Payment, PaymentMethod, ShopFee, payment_fees};
+use crate::payments::{
+    FeeMix, FeeRate, Payment, PaymentMethod, ShopFee, Sold, expected_rate, fee_mix, payment_fees,
+};
 use crate::sales::{SalesPoint, sales_over_time};
 
 /// Every ticket sold at one moment, from wherever it was read: what a ticket source hands in to
@@ -830,8 +832,10 @@ pub struct Tickets {
     pub sales: Vec<SalesPoint>,
     /// The payment methods with what was paid with them, in creation order.
     pub methods: Vec<MethodFigures>,
-    /// What one more ticket is expected to cost in fees, from the planned shares (R-TKT-9).
+    /// What one more ticket is expected to cost in fees, from [`Tickets::fee_mix`] (R-TKT-9).
     pub expected_fee: FeeRate,
+    /// The payment methods' shares and the tickets per order the expected fee is worked out from.
+    pub fee_mix: FeeMix,
     /// How each order's tickets of a tier were paid, as the latest import that had them says:
     /// a cancellation's refund comes from that method's account. By order, then tier.
     pub paid_with: Vec<OrderMethod>,
@@ -1016,8 +1020,17 @@ impl Tickets {
             .iter()
             .map(|(m, money)| (*m, (money.counts.values().sum(), money.gross, money.fees)))
             .collect();
+        let mut sold = Sold {
+            per_method: BTreeMap::new(),
+            in_orders: current.per_method.values().map(|m| m.in_orders).sum(),
+            orders: current.per_method.values().map(|m| m.orders).sum(),
+        };
         let mut manual_sales = Vec::new();
         for s in sales.values() {
+            if s.draft.count > 0 {
+                sold.orders += 1;
+                sold.in_orders += s.draft.count;
+            }
             let (gross, fees) = match tiers.get(&s.draft.tier) {
                 Some(t) => (t.gross(s.draft.count)?, sale_fees(s, pricing)?),
                 None => (Cents::ZERO, Cents::ZERO),
@@ -1051,10 +1064,13 @@ impl Tickets {
             })
             .collect();
         let order_ids = order_ids(imports_by_id);
-        let order_size = match order_ids {
-            Some(false) => None,
-            _ => Some(settings.planned_order_size),
-        };
+        sold.per_method = per_method.iter().map(|(m, (n, _, _))| (*m, *n)).collect();
+        let fee_mix = fee_mix(
+            pricing.methods,
+            settings.planned_order_size,
+            &sold,
+            order_ids,
+        );
 
         Ok(Tickets {
             tiers: figures,
@@ -1066,11 +1082,8 @@ impl Tickets {
             cancellations: views,
             sales: sales_points,
             methods,
-            expected_fee: crate::payments::expected_rate(
-                pricing.methods,
-                settings.shop_fee,
-                order_size,
-            ),
+            expected_fee: expected_rate(pricing.methods, settings.shop_fee, &fee_mix),
+            fee_mix,
             paid_with: paid_with
                 .into_iter()
                 .map(|((order, tier), method)| OrderMethod {
@@ -1097,6 +1110,9 @@ pub(crate) struct MethodMoney {
     pub counts: BTreeMap<TierId, u32>,
     pub gross: Cents,
     pub fees: Cents,
+    /// Orders with order IDs and sold tickets, and those tickets.
+    pub orders: u32,
+    pub in_orders: u32,
 }
 
 /// Ticket figures at one moment: per tier in creation order, in total, and the sheet's per
@@ -1190,6 +1206,11 @@ pub(crate) fn figures_at(
         };
         let paid = payment_fees(&payment, tiers, pricing.shop_fee)?;
         let money = per_method.entry(method).or_default();
+        let count: u32 = payment.tickets.iter().map(|(_, n)| n).sum();
+        if payment.order && count > 0 {
+            money.orders += 1;
+            money.in_orders += count;
+        }
         for ((tier, count), fee) in payment.tickets.iter().zip(paid) {
             let gross = tiers
                 .get(tier)

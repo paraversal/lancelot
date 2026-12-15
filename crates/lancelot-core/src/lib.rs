@@ -32,7 +32,9 @@ pub use book::{
     Book, BookParts, CopyChoice, CopySummary, MAX_ATTACHMENT_SIZE, NextIds, Saved, TemplateSummary,
     Warning,
 };
-pub use budget::{Budget, BudgetLineFigures, CategoryFigures, CostCentreFigures, Figures};
+pub use budget::{
+    Budget, BudgetLineFigures, CategoryFigures, CostCentreFigures, Figures, PlannedTickets,
+};
 pub use date::{DateError, format_date, parse_date};
 pub use entry::{Entry, SettleDirection, SplitLine, TxnDraft, build_lines, entry_of, txn_amount};
 pub use error::DomainError;
@@ -51,7 +53,9 @@ pub use model::{
     ReconciliationId, Role, TierId, Txn, TxnId, TxnKind,
 };
 pub use money::{Cents, Currency, MoneyError};
-pub use payments::{ChargedPer, FeeRate, PaymentMethod, PaymentMethodDraft, ShopFee};
+pub use payments::{
+    ChargedPer, FeeMix, FeeRate, MethodShare, PaymentMethod, PaymentMethodDraft, ShopFee,
+};
 pub use payout::{PayoutRow, Payouts, RepaymentRow, payouts, payouts_csv};
 pub use plugin::{PluginChange, PluginRecord, PluginScope};
 pub use sales::{Profitability, SalesPoint, TierBreakEven, TierSales};
@@ -70,7 +74,7 @@ pub use tickets::{
 };
 
 /// Schema version written to `PRAGMA user_version` of every event file.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// SQLite `application_id` of an event file: `LNCL`.
 pub const APPLICATION_ID: u32 = u32::from_be_bytes(*b"LNCL");

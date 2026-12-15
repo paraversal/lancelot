@@ -7,17 +7,20 @@ import type { EventSnapshot } from '../../api/generated/EventSnapshot';
 import type { TierFigures } from '../../api/generated/TierFigures';
 import { session } from '../../state/session.svelte';
 import Budget from '../../../routes/event/budget/+page.svelte';
+import { expectedRate } from '../../tickets';
 import {
 	bridge,
 	categoryKnobs,
 	categoryValue,
 	changes,
+	feeKnob,
 	moreOf,
 	netPrice,
 	NOTHING,
 	outcome,
 	places,
 	isPlanning,
+	rateOf,
 	scaledKnobs,
 	snapCategory,
 	startOf,
@@ -141,6 +144,71 @@ describe('A scenario', () => {
 			['category', 1000]
 		]);
 		expect(undo(s, 'price', 1)).toEqual({ ...s, price: {} });
+	});
+});
+
+describe('The payment mix in a scenario', () => {
+	const paypal = { id: 1, name: 'PayPal', fixed: 39, feeBp: 299, chargedPer: 'order' as const };
+	const transfer = { id: 2, name: 'Transfer', fixed: 0, feeBp: 0, chargedPer: 'order' as const };
+	const rate = (shares: Record<number, number>, size: number) =>
+		expectedRate([paypal, transfer], NO_FEE, shares, size);
+	const mix = (shares: [number, number], orderSize = 200) => ({
+		methods: [
+			{ id: 1, name: 'PayPal', shareBp: shares[0] },
+			{ id: 2, name: 'Transfer', shareBp: shares[1] }
+		],
+		orderSize,
+		actual: false
+	});
+
+	it('saves the fees on the tickets still to sell when more pay by transfer', () => {
+		const base = rate({ 1: 10000, 2: 0 }, 200);
+		const knob = feeKnob(mix([10000, 0]), true, base, rate, null)!;
+		const [regular] = tierKnobs([tier({ price: 1500 })], base);
+		const s = { ...NOTHING, more: { 1: 10 }, share: { 1: 5000, 2: 5000 } };
+		// PayPal alone: 0,20 € + 2,99 % = 0,65 € a ticket. Half by transfer: 0,10 € + 1,5 % = 0,33 €.
+		expect(rateOf(knob, s)).toEqual({ fixed: 10, feeBp: 150 });
+		const b = bridge(0, [regular], [], s, undefined, knob);
+		expect(b.fees).toBe(10 * (65 - 33));
+		expect(b.result).toBe(10 * (1500 - 65) + b.fees);
+		expect(changes([regular], [], s, undefined, knob).map((c) => c.part)).toEqual([
+			'more',
+			'share'
+		]);
+		expect(undo(s, 'share', 0).share).toEqual({});
+	});
+
+	it('spreads a fixed fee per order over more tickets', () => {
+		const base = rate({ 1: 1, 2: 0 }, 100);
+		const knob = feeKnob(mix([10000, 0], 100), true, base, rate, null)!;
+		const [regular] = tierKnobs([tier({ price: 1500 })], base);
+		const s = { ...NOTHING, more: { 1: 1 }, orders: { 0: 300 } };
+		// 0,39 € on one ticket, 0,13 € on three.
+		expect(bridge(0, [regular], [], s, undefined, knob).fees).toBe(26);
+		expect(changes([regular], [], s, undefined, knob).at(-1)).toMatchObject({
+			part: 'orders',
+			value: 300
+		});
+	});
+
+	it('moves the planned fees on ticket income while planning', () => {
+		const base = rate({}, 200);
+		const planned = { tickets: 10000, gross: 1500000 };
+		const knob = feeKnob(mix([0, 0]), true, base, rate, planned)!;
+		// No shares planned: each method counts the same, so the slider starts in the middle.
+		expect(knob.methods.map((m) => m.shareBp)).toEqual([5000, 5000]);
+		const s = { ...NOTHING, share: { 1: 0, 2: 10000 } };
+		// All by transfer: no fees on 100 tickets of 15.000 €, where 0,10 € + 1,5 % each were planned.
+		expect(bridge(0, [], [], s, undefined, knob).fees).toBe(1000 + 22500);
+	});
+
+	it('offers only what changes the fee', () => {
+		const flat = (shares: Record<number, number>, size: number) =>
+			expectedRate([{ ...transfer, id: 1 }, transfer], NO_FEE, shares, size);
+		expect(feeKnob(mix([5000, 5000]), true, NO_FEE, flat, null)).toBeNull();
+		const knob = feeKnob(mix([5000, 5000]), false, rate({}, 100), rate, null)!;
+		expect(knob.orderIds).toBe(false);
+		expect(knob.methods).toHaveLength(2);
 	});
 });
 
@@ -289,6 +357,43 @@ describe('The What if section', () => {
 			'disabled',
 			true
 		);
+	});
+
+	it('tries another payment mix, and shows what it saves in fees', async () => {
+		open((s) => {
+			s.tickets.tiers = [tier({ quota: 10, places: 8, price: 1500 })];
+			s.tickets.methods = [
+				{ ...s.tickets.methods[0], name: 'PayPal', fixed: 39, feeBp: 299, plannedBp: 10000 },
+				{
+					...s.tickets.methods[0],
+					id: 2,
+					name: 'Transfer',
+					fixed: 0,
+					feeBp: 0,
+					plannedBp: 0
+				}
+			];
+			s.tickets.feeMix = {
+				shares: [
+					{ method: 1, shareBp: 10000 },
+					{ method: 2, shareBp: 0 }
+				],
+				orderSize: 100,
+				actual: false
+			};
+			s.tickets.expectedFee = { fixed: 39, feeBp: 299 };
+		});
+		render(Budget);
+		await adjust();
+		expect(screen.getByText('How tickets are paid')).toBeTruthy();
+		const share = screen.getByRole<HTMLInputElement>('slider', { name: 'PayPal' });
+		await fireEvent.input(share, { target: { value: '0' } });
+		expect(money('plugin-what-if-fee')).toBe('No fee per ticket, 0,39 € + 2,99 % as planned');
+		await fireEvent.click(screen.getByRole('button', { name: 'One more ticket of Regular' }));
+		// 15 € and no fee instead of 0,84 €.
+		expect(money('plugin-what-if-result')).toBe('+1.780,00 €');
+		await fireEvent.click(screen.getByRole('button', { name: /Undo PayPal 0 % · Transfer 100 %/ }));
+		expect(money('plugin-what-if-result')).toBe('+1.779,16 €');
 	});
 
 	it('tries other values of an assumption and the unit prices that scale with it', async () => {

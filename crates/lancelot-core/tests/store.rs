@@ -1088,3 +1088,19 @@ fn an_event_with_a_single_cash_account_opens_again() {
             .is_none()
     );
 }
+
+#[test]
+fn fees_on_ticket_income_are_kept_in_the_file() {
+    let dir = TempDir::new().unwrap();
+    let (mut store, path) = create(&dir);
+    store.change(|b| b.set_tickets_enabled(true)).unwrap();
+    let line = store.change(|b| b.plan_ticket_fees()).unwrap();
+    let book = store.book().clone();
+    drop(store);
+    let (reopened, report) = open(&path);
+    assert!(report.is_clean());
+    assert_eq!(reopened.book(), &book);
+    let lines: Vec<_> = reopened.book().budget_lines().collect();
+    assert_eq!(lines[0].id, line);
+    assert_eq!(lines[0].draft.estimate, Estimate::TicketFees);
+}

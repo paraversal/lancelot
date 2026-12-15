@@ -172,6 +172,7 @@ pub fn run() {
             commands::default_method_set,
             commands::shop_fee_set,
             commands::planned_order_size_set,
+            commands::ticket_fees_plan,
             commands::tickets_preview,
             commands::tickets_import,
             commands::import_set_date,

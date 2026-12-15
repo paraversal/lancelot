@@ -441,6 +441,10 @@ pub enum Estimate {
         #[serde(default)]
         per: Vec<AssumptionId>,
     },
+    /// Fees on ticket income: the expected fee on the tickets the ticket income lines plan for.
+    /// Only on the ticket fees category, and once per event. The budget works it out
+    /// ([`crate::Budget`]); on its own it is 0.
+    TicketFees,
 }
 
 impl Estimate {
@@ -452,6 +456,7 @@ impl Estimate {
     ) -> Result<Cents, crate::money::MoneyError> {
         match self {
             Estimate::Amount { amount } => Ok(*amount),
+            Estimate::TicketFees => Ok(Cents::ZERO),
             Estimate::Quantity {
                 quantity,
                 unit_price,

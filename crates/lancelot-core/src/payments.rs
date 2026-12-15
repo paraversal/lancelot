@@ -163,28 +163,114 @@ impl FeeRate {
             Ok(Cents::ZERO)
         }
     }
+
+    /// The fee on many tickets at once, rounded half-up once: `tickets` in hundredths of a ticket
+    /// that bring in `gross` together. What a budget's "Fees on ticket income" comes to (R-BUD-1).
+    pub fn on(self, tickets: u64, gross: Cents) -> Result<Cents, MoneyError> {
+        let sum = i128::from(self.fixed.get()) * i128::from(tickets) * 100
+            + i128::from(gross.get()) * i128::from(self.fee_bp);
+        let cents = (sum + 5000).div_euclid(10_000);
+        Cents::new(i64::try_from(cents).map_err(|_| MoneyError::Overflow)?)
+    }
 }
 
-/// The expected fee per ticket from the planned shares (planning only, R-BUD-5). `order_size` is
-/// in hundredths of a ticket; `None` means the sheet has no order IDs, so every ticket is a payment.
+/// What the expected fee is worked out from (R-TKT-9): each method's share of the tickets and the
+/// tickets per order. From what has sold once anything has, else from the planned values.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct FeeMix {
+    /// Every method in creation order, with its share of the tickets in basis points. The shares
+    /// are normalised; when all are 0, the methods count equally.
+    pub shares: Vec<MethodShare>,
+    /// Tickets per order in hundredths: `150` is 1,5. Always `100` without order IDs, where every
+    /// ticket is booked as its own payment.
+    pub order_size: u32,
+    /// From the tickets sold so far, rather than the planned values.
+    pub actual: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct MethodShare {
+    pub method: MethodId,
+    pub share_bp: u32,
+}
+
+/// What has sold, for the mix: tickets per method, and the tickets and payments of real orders
+/// (sheet orders with order IDs, and manual sales).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sold {
+    pub per_method: BTreeMap<MethodId, u32>,
+    pub in_orders: u32,
+    pub orders: u32,
+}
+
+/// The mix the expected fee uses: what has sold once anything has, else the planned shares and
+/// tickets per order. `order_ids` is whether the imports have order IDs, `None` before any.
+pub(crate) fn fee_mix(
+    methods: &BTreeMap<MethodId, PaymentMethod>,
+    planned_order_size: u32,
+    sold: &Sold,
+    order_ids: Option<bool>,
+) -> FeeMix {
+    let total: u64 = sold.per_method.values().map(|&n| u64::from(n)).sum();
+    let actual = total > 0;
+    let shares = methods
+        .values()
+        .map(|m| MethodShare {
+            method: m.id,
+            share_bp: if actual {
+                let n = u64::from(sold.per_method.get(&m.id).copied().unwrap_or(0));
+                u32::try_from((n * u64::from(BP_FULL) * 2 + total) / (total * 2)).unwrap_or(BP_FULL)
+            } else {
+                m.draft.planned_bp
+            },
+        })
+        .collect();
+    let order_size = if order_ids == Some(false) {
+        100
+    } else if actual && sold.orders > 0 {
+        let (n, d) = (u64::from(sold.in_orders) * 100, u64::from(sold.orders));
+        u32::try_from((n * 2 + d) / (d * 2))
+            .unwrap_or(u32::MAX)
+            .max(100)
+    } else {
+        planned_order_size.max(100)
+    };
+    FeeMix {
+        shares,
+        order_size,
+        actual,
+    }
+}
+
+/// The expected fee per ticket for a mix (planning only, R-BUD-5): the shop fee, plus each
+/// method's fee weighted by its share, a fixed fee per order spread over the tickets per order.
+/// The fixed part and the percentage are each rounded half-up once.
 pub(crate) fn expected_rate(
     methods: &BTreeMap<MethodId, PaymentMethod>,
     shop: ShopFee,
-    order_size: Option<u32>,
+    mix: &FeeMix,
 ) -> FeeRate {
-    let total: u64 = methods
-        .values()
-        .map(|m| u64::from(m.draft.planned_bp))
-        .sum();
+    let weight = |m: &PaymentMethod| {
+        mix.shares
+            .iter()
+            .find(|s| s.method == m.id)
+            .map_or(0, |s| i128::from(s.share_bp))
+    };
+    let total: i128 = methods.values().map(weight).sum();
     let share = |m: &PaymentMethod| -> (i128, i128) {
         if total == 0 {
             (1, methods.len().max(1) as i128)
         } else {
-            (i128::from(m.draft.planned_bp), i128::from(total))
+            (weight(m), total)
         }
     };
-    let size = i128::from(order_size.unwrap_or(100).max(100));
-    // Fixed parts in hundredths of a cent over the shares, then rounded once.
+    let size = i128::from(mix.order_size.max(100));
+    // Fixed parts in hundredths of a cent, percentages in hundredths of a basis point, over the
+    // shares; then rounded once.
     let (mut fixed, mut bp) = (0i128, 0i128);
     for m in methods.values() {
         let (num, den) = share(m);
@@ -192,12 +278,12 @@ pub(crate) fn expected_rate(
             ChargedPer::Order => i128::from(m.draft.fixed.get()) * 100 * 100 / size,
             ChargedPer::Ticket => i128::from(m.draft.fixed.get()) * 100,
         };
-        fixed += per_ticket * num * 100 / den;
-        bp += i128::from(m.draft.fee_bp) * num * 100 / den;
+        fixed += per_ticket * num / den;
+        bp += i128::from(m.draft.fee_bp) * 100 * num / den;
     }
-    let round = |v: i128| (v + 50 * 100) / (100 * 100);
+    let round = |v: i128| (v + 50) / 100;
     let fixed = i64::try_from(round(fixed)).unwrap_or(0);
-    let bp = u32::try_from((bp + 50) / 100).unwrap_or(0);
+    let bp = u32::try_from(round(bp)).unwrap_or(0);
     FeeRate {
         fixed: Cents::new(fixed.saturating_add(shop.fixed.get())).unwrap_or(Cents::ZERO),
         fee_bp: bp.saturating_add(shop.fee_bp),
@@ -417,7 +503,18 @@ mod tests {
         transfer.draft.planned_bp = 3000;
         let methods = BTreeMap::from([(paypal.id, paypal), (transfer.id, transfer)]);
         // 70 % × 0,39 € ÷ 2 tickets per order = 0,1365 € → 0,14 €; 70 % × 2,99 % = 2,093 % → 209.
-        let rate = expected_rate(&methods, ShopFee::default(), Some(200));
+        let planned = |size| FeeMix {
+            shares: methods
+                .values()
+                .map(|m| MethodShare {
+                    method: m.id,
+                    share_bp: m.draft.planned_bp,
+                })
+                .collect(),
+            order_size: size,
+            actual: false,
+        };
+        let rate = expected_rate(&methods, ShopFee::default(), &planned(200));
         assert_eq!(
             rate,
             FeeRate {
@@ -426,9 +523,62 @@ mod tests {
             }
         );
         // Without order IDs every ticket is a payment.
-        let rate = expected_rate(&methods, ShopFee::default(), None);
+        let rate = expected_rate(&methods, ShopFee::default(), &planned(100));
         assert_eq!(rate.fixed, c(27));
         assert_eq!(rate.fee(c(1500)).unwrap(), c(58));
+    }
+
+    #[test]
+    fn the_mix_follows_what_has_sold() {
+        let mut paypal = method(39, 299, ChargedPer::Order);
+        paypal.draft.planned_bp = 10_000;
+        let mut transfer = method(0, 0, ChargedPer::Order);
+        transfer.id = MethodId(2);
+        let methods = BTreeMap::from([(paypal.id, paypal), (transfer.id, transfer)]);
+        let share = |mix: &FeeMix, id| mix.shares.iter().find(|s| s.method == id).unwrap().share_bp;
+
+        // Nothing sold: the planned shares and order size.
+        let mix = fee_mix(&methods, 150, &Sold::default(), None);
+        assert!(!mix.actual);
+        assert_eq!((share(&mix, MethodId(1)), mix.order_size), (10_000, 150));
+
+        // 1 of 3 tickets by PayPal, in 2 orders: a third, 1,5 tickets per order.
+        let sold = Sold {
+            per_method: BTreeMap::from([(MethodId(1), 1), (MethodId(2), 2)]),
+            in_orders: 3,
+            orders: 2,
+        };
+        let mix = fee_mix(&methods, 400, &sold, Some(true));
+        assert!(mix.actual);
+        assert_eq!(share(&mix, MethodId(1)), 3333);
+        assert_eq!(share(&mix, MethodId(2)), 6667);
+        assert_eq!(mix.order_size, 150);
+        // 0,39 € ÷ 1,5 ÷ 3 = 0,0867 € → 0,09 €; 2,99 % ÷ 3 → 1,00 %.
+        assert_eq!(
+            expected_rate(&methods, ShopFee::default(), &mix),
+            FeeRate {
+                fixed: c(9),
+                fee_bp: 100
+            }
+        );
+
+        // Without order IDs a ticket is a payment, whatever was planned.
+        assert_eq!(fee_mix(&methods, 400, &sold, Some(false)).order_size, 100);
+        assert_eq!(
+            fee_mix(&methods, 400, &Sold::default(), Some(false)).order_size,
+            100
+        );
+    }
+
+    #[test]
+    fn a_rate_on_many_tickets_rounds_once() {
+        let rate = FeeRate {
+            fixed: c(20),
+            fee_bp: 299,
+        };
+        // 2,5 tickets at 15 €: 0,50 € + 1,12125 € = 1,62 €.
+        assert_eq!(rate.on(250, c(3750)).unwrap(), c(162));
+        assert_eq!(rate.on(0, Cents::ZERO).unwrap(), Cents::ZERO);
     }
 
     #[test]

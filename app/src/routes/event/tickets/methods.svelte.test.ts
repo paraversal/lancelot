@@ -11,6 +11,8 @@ import type { ImportPreview } from '#lib/api/generated/ImportPreview.ts';
 import CancellationPanel from './CancellationPanel.svelte';
 import ImportPanel from './ImportPanel.svelte';
 import MethodPanel from './MethodPanel.svelte';
+import MixPanel from './MixPanel.svelte';
+import TierPanel from './TierPanel.svelte';
 import SalePanel from './SalePanel.svelte';
 import ShopFeePanel from './ShopFeePanel.svelte';
 
@@ -94,9 +96,11 @@ describe('The payment methods on the Tickets page', () => {
 		const rows = within(list).getAllByRole('button');
 		expect(rows.map((r) => r.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
 			'Default default No fee –',
-			'PayPal 0,39 € + 2,99 % per order −2,52 €',
+			// 0,84 € of a 15 € ticket, one ticket per order.
+			'PayPal 0,39 € + 2,99 % per order 5,6 % at 15,00 € −2,52 €',
 			'Payment method',
-			'Shop fee None'
+			'Shop fee None',
+			'Expected fee No fee per ticket · as planned'
 		]);
 	});
 
@@ -201,6 +205,63 @@ describe('The shop fee panel', () => {
 		await save();
 		await settled();
 		expect(set).toHaveBeenCalledWith({ fixed: 0, feeBp: 200 });
+	});
+});
+
+describe('The expected fee', () => {
+	const text = (id: string) => screen.getByTestId(id).textContent?.replace(/\s+/g, ' ').trim();
+
+	it('is planned from the shares of the methods and the tickets per order', async () => {
+		open();
+		const update = vi.spyOn(api, 'updatePaymentMethod').mockImplementation(unchanged);
+		const size = vi.spyOn(api, 'setPlannedOrderSize').mockImplementation(unchanged);
+		render(MixPanel, { onclose: () => {} });
+		await fireEvent.input(screen.getByLabelText('PayPal'), { target: { value: '70' } });
+		await fireEvent.input(screen.getByLabelText('Default'), { target: { value: '30' } });
+		await fireEvent.input(screen.getByLabelText('Tickets per order'), {
+			target: { value: '1,5' }
+		});
+		// 70 % × 0,39 € ÷ 1,5 = 0,18 €; 70 % × 2,99 % = 2,09 %. On 15 €: 0,49 €.
+		expect(text('mix-preview')).toBe('Expected: 0,18 € + 2,09 % per ticket, 0,49 € at 15,00 €.');
+		await save();
+		await settled();
+		expect(update).toHaveBeenCalledWith(1, expect.objectContaining({ plannedBp: 3000 }));
+		expect(update).toHaveBeenCalledWith(2, expect.objectContaining({ plannedBp: 7000 }));
+		expect(size).toHaveBeenCalledWith(150);
+	});
+
+	it('counts every ticket as a payment without order IDs, and follows what sold', () => {
+		open((s) => {
+			s.tickets.orderIds = false;
+			s.tickets.feeMix = {
+				shares: [
+					{ method: 1, shareBp: 2500 },
+					{ method: 2, shareBp: 7500 }
+				],
+				orderSize: 100,
+				actual: true
+			};
+		});
+		render(MixPanel, { onclose: () => {} });
+		expect(screen.queryByLabelText('Tickets per order')).toBeNull();
+		expect(
+			screen.getByText('The sheet has no order IDs, so every ticket is booked as its own payment.')
+		).toBeTruthy();
+		expect(text('actual-mix')).toContain('follows what sold: 25 % Default, 75 % PayPal.');
+	});
+
+	it('shows on a tier in all and per method', async () => {
+		open((s) => (s.tickets.expectedFee = { fixed: 39, feeBp: 299 }));
+		render(TierPanel, { id: 1, onclose: () => {} });
+		const rows = [
+			...screen.getByRole('group', { name: 'Per ticket' }).querySelectorAll('.line')
+		].map((r) => r.textContent?.replace(/\s+/g, ' ').trim());
+		expect(rows).toEqual([
+			'Expected fee per ticket−0,84 €',
+			'Paid with Default–',
+			'Paid with PayPal−0,84 €',
+			'Net per ticket14,16 €'
+		]);
 	});
 });
 
