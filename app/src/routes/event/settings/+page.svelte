@@ -255,10 +255,50 @@
 			.map((id) => (id === null ? undefined : covers[id]))
 			.filter((b): b is HTMLElement => !!b);
 		const heights = boxes.map((b) => b.getBoundingClientRect().height);
+		offer = null;
 		await run(() => session.change(() => api.setCategoryCostCentre(category, centre)));
+		const joined = categories.find((a) => a.id === category)?.costCentre === centre;
+		if (centre !== null && joined && untagged(category).total) offer = { category, centre };
 		await tick();
 		boxes.forEach((b, i) => boxGrow(b, heights[i], level('A7')));
 	}
+
+	// Only new lines start in a category's cost centre. When a category joins one while lines
+	// without a cost centre are already recorded in it, the row offers to tag those too; lines
+	// tagged with another cost centre keep theirs. Generated ticket income is never tagged.
+	let offer = $state<{ category: number; centre: number } | null>(null);
+	function untagged(category: number) {
+		const ledger = open.snapshot.txns
+			.filter((t) => t.origin.type === 'manual')
+			.flatMap((t) => t.lines)
+			.filter((l) => l.account === category && l.costCentre === null).length;
+		const budget = open.snapshot.budgetLines.filter(
+			(b) => b.category === category && b.costCentre === null
+		).length;
+		return { ledger, budget, total: ledger + budget };
+	}
+	/** "5 ledger lines and 2 budget lines" */
+	function untaggedText(category: number) {
+		const { ledger, budget } = untagged(category);
+		return [
+			ledger ? counted(ledger, 'ledger line', 'ledger lines') : null,
+			budget ? counted(budget, 'budget line', 'budget lines') : null
+		]
+			.filter(Boolean)
+			.join(' and ');
+	}
+	const offered = (centre: number) =>
+		offer?.centre === centre &&
+		!closed &&
+		categories.find((a) => a.id === offer!.category)?.costCentre === centre &&
+		untagged(offer.category).total > 0
+			? offer.category
+			: null;
+	const tagEarlier = (category: number, centre: number) =>
+		run(async () => {
+			await session.change(() => api.setCategoryCostCentreWithLines(category, centre));
+			offer = null;
+		});
 	let deletingCentre = $state<number | null>(null);
 
 	function renameCentre(id: number, input: HTMLInputElement) {
@@ -334,6 +374,53 @@
 		}
 	}
 
+	// A new category, like a new cost centre, is a draft until it has a name (R-ACC-2).
+	let newCategory = $state<{
+		kind: 'expense' | 'income';
+		name: string;
+		refused: string | null;
+	} | null>(null);
+	let categoryInput = $state<HTMLInputElement | null>(null);
+	let savingCategory = false;
+
+	async function startCategory(kind: 'expense' | 'income') {
+		newCategory = { kind, name: '', refused: null };
+		await tick();
+		categoryInput?.focus();
+	}
+
+	async function saveCategory() {
+		if (!newCategory || savingCategory) return;
+		const { kind } = newCategory;
+		const name = newCategory.name.trim();
+		if (!name) {
+			newCategory = null;
+			return;
+		}
+		savingCategory = true;
+		try {
+			await session.change(() => api.addAccount(kind, name));
+			newCategory = null;
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			if (newCategory) newCategory.refused = e.message;
+		} finally {
+			savingCategory = false;
+		}
+	}
+
+	function categoryKey(e: KeyboardEvent) {
+		if (e.key === 'Enter') {
+			e.preventDefault();
+			void saveCategory();
+		}
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			if (newCategory?.refused) newCategory = null;
+			else void saveCategory();
+		}
+	}
+
 	// Copying from another event (R-ISO-4): what it would add, then what was chosen.
 	let source = $state<{ path: string; preview: CopySummary } | null>(null);
 	let copyPersons = $state(true);
@@ -394,8 +481,8 @@
 	{/if}
 {/snippet}
 
-{#snippet categoryGroup(title: string, list: typeof categories)}
-	{#if list.length}
+{#snippet categoryGroup(title: string, kind: 'expense' | 'income', list: typeof categories)}
+	{#if list.length || newCategory?.kind === kind}
 		<span class="form-label group">{title}</span>
 		<ul class="accounts">
 			{#each list as a (a.id)}
@@ -406,6 +493,26 @@
 					</span>
 				</li>
 			{/each}
+			{#if newCategory?.kind === kind}
+				<li class="draft" in:boxOpen={{ level: level('A7') }}>
+					<input
+						class="name"
+						class:invalid={!!newCategory.refused}
+						type="text"
+						placeholder="Name"
+						aria-label="New {kind} category name"
+						aria-invalid={!!newCategory.refused}
+						bind:this={categoryInput}
+						bind:value={newCategory.name}
+						oninput={() => newCategory && (newCategory.refused = null)}
+						onkeydown={categoryKey}
+						onblur={() => !newCategory?.refused && saveCategory()}
+					/>
+					{#if newCategory.refused}
+						<p class="refused" role="alert">{newCategory.refused}</p>
+					{/if}
+				</li>
+			{/if}
 		</ul>
 	{/if}
 {/snippet}
@@ -607,6 +714,28 @@
 											</span>
 										{/each}
 									</div>
+									{#if offered(c.id) !== null}
+										{@const category = categories.find((a) => a.id === offered(c.id))!}
+										<div
+											class="offer"
+											role="group"
+											aria-label="Earlier lines of {categoryLabel(category)}"
+											transition:boxOpen={{ level: level('A7') }}
+										>
+											<p>
+												{categoryLabel(category)} already has {untaggedText(category.id)} without a cost
+												centre.
+											</p>
+											<div class="line">
+												<Button
+													size="sm"
+													kind="primary"
+													onclick={() => tagEarlier(category.id, c.id)}>Put them in {c.name}</Button
+												>
+												<Button size="sm" onclick={() => (offer = null)}>Only new lines</Button>
+											</div>
+										</div>
+									{/if}
 								</li>
 							{/each}
 							{#if draft}
@@ -834,9 +963,19 @@
 			<section class="wide">
 				<h2>Categories</h2>
 				<div class="categories">
-					{@render categoryGroup('Expenses', expenses)}
-					{@render categoryGroup('Income', income)}
+					{@render categoryGroup('Expenses', 'expense', expenses)}
+					{@render categoryGroup('Income', 'income', income)}
 				</div>
+				{#if !closed && !newCategory}
+					<div class="line">
+						<Button size="sm" icon="plus" onclick={() => startCategory('expense')}
+							>Expense category</Button
+						>
+						<Button size="sm" icon="plus" onclick={() => startCategory('income')}
+							>Income category</Button
+						>
+					</div>
+				{/if}
 			</section>
 		</fieldset>
 
@@ -966,6 +1105,11 @@
 		break-inside: avoid;
 	}
 
+	/* A refused name goes under the field. */
+	.categories .accounts li.draft {
+		flex-wrap: wrap;
+	}
+
 	.categories span.name {
 		overflow: hidden;
 		margin-left: 0;
@@ -1018,6 +1162,20 @@
 
 	.item {
 		display: inline-flex;
+	}
+
+	/* Under the categories: whether a category's earlier lines join it too. */
+	.offer {
+		display: flex;
+		flex-direction: column;
+		gap: var(--spacing-2);
+		flex-basis: 100%;
+		padding-bottom: var(--spacing-3);
+	}
+
+	.offer p {
+		margin: 0;
+		font-size: 13px;
 	}
 
 	.tag {

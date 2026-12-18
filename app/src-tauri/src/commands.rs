@@ -444,6 +444,17 @@ pub async fn category_set_cost_centre(
 }
 
 #[tauri::command]
+pub async fn category_set_cost_centre_with_lines(
+    state: State<'_, AppState>,
+    category: AccountId,
+    cost_centre: CostCentreId,
+) -> Result<OpenEvent> {
+    with(&state, |s| {
+        s.change(|b| b.set_category_cost_centre_with_lines(category, cost_centre))
+    })
+}
+
+#[tauri::command]
 pub async fn plugin_records_apply(
     state: State<'_, AppState>,
     plugin: String,

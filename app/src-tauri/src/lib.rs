@@ -179,6 +179,7 @@ pub fn run() {
             commands::cost_centre_rename,
             commands::cost_centre_delete,
             commands::category_set_cost_centre,
+            commands::category_set_cost_centre_with_lines,
             commands::plugin_records_apply,
             commands::tier_add,
             commands::tier_update,

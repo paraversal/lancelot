@@ -172,6 +172,62 @@ fn deleting_a_cost_centre_leaves_everything_untagged() {
 }
 
 #[test]
+fn a_category_can_bring_its_untagged_lines_along() {
+    let mut book = new_book();
+    let drinks = drinks_centre(&mut book);
+    let crew = book.add_cost_centre("Crew").unwrap();
+    let kitchen = expense(&book, "Kitchen");
+    let food = book.add_budget_line(plan(kitchen, "100", None)).unwrap();
+    let elsewhere = book
+        .add_budget_line(plan(kitchen, "20", Some(drinks)))
+        .unwrap();
+    let linked = spend(
+        &mut book,
+        None,
+        vec![SplitLine {
+            budget_line: Some(food),
+            ..split(kitchen, "10")
+        }],
+    );
+    let loose = spend(&mut book, None, vec![split(kitchen, "5")]);
+    let kept = spend(&mut book, None, vec![tagged(kitchen, "7", drinks)]);
+
+    // Only new lines: nothing recorded moves.
+    book.set_category_cost_centre(kitchen, Some(crew)).unwrap();
+    assert_eq!(book.txn(loose).unwrap().lines[1].cost_centre, None);
+    book.set_category_cost_centre(kitchen, None).unwrap();
+
+    let tagged_now = book
+        .set_category_cost_centre_with_lines(kitchen, crew)
+        .unwrap();
+    // The untagged budget line and both untagged receipt lines.
+    assert_eq!(tagged_now, 3);
+    assert_eq!(book.account(kitchen).unwrap().cost_centre, Some(crew));
+    assert_eq!(
+        book.budget_line(food).unwrap().draft.cost_centre,
+        Some(crew)
+    );
+    assert_eq!(book.txn(linked).unwrap().lines[1].cost_centre, Some(crew));
+    assert_eq!(book.txn(loose).unwrap().lines[1].cost_centre, Some(crew));
+    // What was tagged with another cost centre keeps it.
+    assert_eq!(
+        book.budget_line(elsewhere).unwrap().draft.cost_centre,
+        Some(drinks)
+    );
+    assert_eq!(book.txn(kept).unwrap().lines[1].cost_centre, Some(drinks));
+
+    let pnl = book.budget().cost_centre(crew).unwrap();
+    assert_eq!(pnl.expense.estimate, eur("100"));
+    assert_eq!(pnl.expense.actual, eur("15"));
+    // Nothing left to tag the second time.
+    assert_eq!(
+        book.set_category_cost_centre_with_lines(kitchen, crew)
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
 fn names_stay_unique_and_a_new_event_has_no_cost_centre() {
     let mut book = new_book();
     assert_eq!(book.cost_centres().count(), 0);

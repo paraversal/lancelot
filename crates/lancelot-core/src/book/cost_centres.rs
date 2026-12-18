@@ -59,24 +59,61 @@ impl Book {
         category: AccountId,
         cost_centre: Option<CostCentreId>,
     ) -> Result<(), DomainError> {
+        self.change(|book| book.put_category_in(category, cost_centre))
+    }
+
+    /// Puts a category in a cost centre together with what is already recorded in it: its
+    /// typed-in transaction lines and its budget lines without a cost centre get this one.
+    /// Lines tagged with another keep theirs, and generated ticket income stays as it is.
+    /// Returns how many lines it tagged.
+    pub fn set_category_cost_centre_with_lines(
+        &mut self,
+        category: AccountId,
+        cost_centre: CostCentreId,
+    ) -> Result<u32, DomainError> {
         self.change(|book| {
-            if cost_centre.is_some_and(|c| !book.cost_centres.contains_key(&c)) {
-                return Err(unknown_centre());
+            book.put_category_in(category, Some(cost_centre))?;
+            let mut tagged = 0;
+            // A transaction line linked to a budget line has its cost centre: an untagged one is
+            // linked to an untagged budget line of the same category, which is tagged here too.
+            for b in book.budget_lines.values_mut() {
+                if b.draft.category == category && b.draft.cost_centre.is_none() {
+                    b.draft.cost_centre = Some(cost_centre);
+                    tagged += 1;
+                }
             }
-            let account = book
-                .accounts
-                .get_mut(&category)
-                .ok_or(DomainError::UnknownAccount {
-                    field: "category".into(),
-                })?;
-            if !a_category(account.kind) {
-                return Err(DomainError::WrongAccountKind {
-                    field: "category".into(),
-                });
+            let typed = book.txns.values_mut().filter(|t| !t.origin.is_generated());
+            for l in typed.flat_map(|t| &mut t.lines) {
+                if l.account == category && l.cost_centre.is_none() {
+                    l.cost_centre = Some(cost_centre);
+                    tagged += 1;
+                }
             }
-            account.cost_centre = cost_centre;
-            Ok(())
+            Ok(tagged)
         })
+    }
+
+    fn put_category_in(
+        &mut self,
+        category: AccountId,
+        cost_centre: Option<CostCentreId>,
+    ) -> Result<(), DomainError> {
+        if cost_centre.is_some_and(|c| !self.cost_centres.contains_key(&c)) {
+            return Err(unknown_centre());
+        }
+        let account = self
+            .accounts
+            .get_mut(&category)
+            .ok_or(DomainError::UnknownAccount {
+                field: "category".into(),
+            })?;
+        if !a_category(account.kind) {
+            return Err(DomainError::WrongAccountKind {
+                field: "category".into(),
+            });
+        }
+        account.cost_centre = cost_centre;
+        Ok(())
     }
 
     pub(super) fn insert_cost_centre(&mut self, name: &str) -> CostCentreId {

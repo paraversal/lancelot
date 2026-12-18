@@ -217,6 +217,10 @@ export const api = {
 	/** What a new line of the category starts with. */
 	setCategoryCostCentre: (category: AccountId, costCentre: CostCentreId | null) =>
 		call<OpenEvent>('category_set_cost_centre', { category, costCentre }),
+	/** As setCategoryCostCentre, and its typed-in lines and budget lines without a cost centre
+	 * get this one too. Lines tagged with another keep theirs. */
+	setCategoryCostCentreWithLines: (category: AccountId, costCentre: CostCentreId) =>
+		call<OpenEvent>('category_set_cost_centre_with_lines', { category, costCentre }),
 	/** One plugin's changes, applied together (technical design §10). */
 	applyPluginRecords: (plugin: string, changes: PluginChange[]) =>
 		call<OpenEvent>('plugin_records_apply', { plugin, changes }),

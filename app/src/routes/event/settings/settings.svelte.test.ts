@@ -23,6 +23,22 @@ function open(changes: Partial<EventSnapshot> = {}) {
 	});
 }
 
+/** The open event as the core answers once a category has joined a cost centre. */
+function joinedEvent(category: number, centre: number, changes: Partial<EventSnapshot> = {}) {
+	const after = structuredClone(snapshot);
+	after.accounts = after.accounts.map((a) =>
+		a.id === category ? { ...a, costCentre: centre } : a
+	);
+	return {
+		revision: Date.now(),
+		path: '/x.lancelot',
+		fileName: 'x.lancelot',
+		snapshot: { ...after, ...changes },
+		integrity: { issues: [] },
+		backupError: null
+	};
+}
+
 const block = (name: string) =>
 	screen.getByRole('heading', { name, level: 2 }).closest('section') as HTMLElement;
 
@@ -199,6 +215,57 @@ describe('The cost centres', () => {
 		expect(tag).toHaveBeenCalledWith(13, 2);
 	});
 
+	it('offers to put the lines already recorded in a category in it too', async () => {
+		open();
+		// The category joins as the core answers, so the prompt counts from the new snapshot.
+		const joined = joinedEvent(6, 1);
+		vi.spyOn(api, 'setCategoryCostCentre').mockResolvedValue(joined);
+		const tag = vi.spyOn(api, 'setCategoryCostCentreWithLines').mockResolvedValue(joined);
+		render(Page);
+		await fireEvent.change(screen.getByLabelText('Add a category to Drinks'), {
+			target: { value: '6' }
+		});
+		await settled();
+		const offer = screen.getByRole('group', { name: 'Earlier lines of Kitchen' });
+		expect(offer.textContent!.replace(/\s+/g, ' ')).toContain(
+			'Kitchen already has 5 ledger lines and 2 budget lines without a cost centre.'
+		);
+		await fireEvent.click(within(offer).getByRole('button', { name: 'Put them in Drinks' }));
+		expect(tag).toHaveBeenCalledWith(6, 1);
+	});
+
+	it('leaves earlier lines as they are when only new lines should start there', async () => {
+		open();
+		const joined = joinedEvent(6, 1);
+		vi.spyOn(api, 'setCategoryCostCentre').mockResolvedValue(joined);
+		const tag = vi.spyOn(api, 'setCategoryCostCentreWithLines');
+		render(Page);
+		await fireEvent.change(screen.getByLabelText('Add a category to Drinks'), {
+			target: { value: '6' }
+		});
+		await settled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Only new lines' }));
+		await settled();
+		expect(screen.queryByRole('group', { name: 'Earlier lines of Kitchen' })).toBeNull();
+		expect(tag).not.toHaveBeenCalled();
+	});
+
+	it('asks nothing when a category has no untagged lines yet', async () => {
+		open();
+		const joined = joinedEvent(7, 1);
+		joined.snapshot.budgetLines = joined.snapshot.budgetLines.filter((b) => b.category !== 7);
+		joined.snapshot.txns = joined.snapshot.txns.filter(
+			(t) => !t.lines.some((l) => l.account === 7)
+		);
+		vi.spyOn(api, 'setCategoryCostCentre').mockResolvedValue(joined);
+		render(Page);
+		await fireEvent.change(screen.getByLabelText('Add a category to Drinks'), {
+			target: { value: '7' }
+		});
+		await settled();
+		expect(screen.queryByRole('group', { name: /^Earlier lines of/ })).toBeNull();
+	});
+
 	it('removes a category from its cost centre', async () => {
 		open();
 		const tag = vi.spyOn(api, 'setCategoryCostCentre').mockResolvedValue(session.event!);
@@ -221,6 +288,62 @@ describe('The cost centres', () => {
 		expect(within(covers('Drinks')).getByText('Deposit')).toBeTruthy();
 		expect(screen.queryByLabelText('Add a category to Drinks')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Remove Deposit from Drinks' })).toBeNull();
+	});
+});
+
+describe('Adding a category', () => {
+	it('saves an expense category once it has a name', async () => {
+		open();
+		const add = vi.spyOn(api, 'addAccount').mockResolvedValue({ id: 99, event: session.event! });
+		render(Page);
+		await fireEvent.click(screen.getByRole('button', { name: 'Expense category' }));
+		const input = screen.getByLabelText('New expense category name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: ' Security ' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(add).toHaveBeenCalledWith('expense', 'Security');
+	});
+
+	it('adds an income category the same way', async () => {
+		open();
+		const add = vi.spyOn(api, 'addAccount').mockResolvedValue({ id: 99, event: session.event! });
+		render(Page);
+		await fireEvent.click(screen.getByRole('button', { name: 'Income category' }));
+		const input = screen.getByLabelText('New income category name') as HTMLInputElement;
+		await fireEvent.input(input, { target: { value: 'Sponsoring' } });
+		await fireEvent.blur(input);
+		expect(add).toHaveBeenCalledWith('income', 'Sponsoring');
+	});
+
+	it('drops an empty draft and keeps a refused name with its reason', async () => {
+		open();
+		const add = vi.spyOn(api, 'addAccount').mockRejectedValue(
+			new ApiError({
+				code: 'duplicate_name',
+				message: 'That name is taken',
+				field: 'name',
+				report: null
+			})
+		);
+		render(Page);
+		await fireEvent.click(screen.getByRole('button', { name: 'Expense category' }));
+		await fireEvent.keyDown(screen.getByLabelText('New expense category name'), { key: 'Escape' });
+		expect(screen.queryByLabelText('New expense category name')).toBeNull();
+		expect(add).not.toHaveBeenCalled();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Expense category' }));
+		const input = screen.getByLabelText('New expense category name');
+		await fireEvent.input(input, { target: { value: 'Kitchen' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await settled();
+		expect(screen.getByRole('alert').textContent).toBe('That name is taken');
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		expect(screen.queryByLabelText('New expense category name')).toBeNull();
+	});
+
+	it('cannot add while the event is closed', () => {
+		open({ event: { ...snapshot.event, closedAt: '2026-07-01T12:00:00Z' } });
+		render(Page);
+		expect(screen.queryByRole('button', { name: 'Expense category' })).toBeNull();
 	});
 });
 

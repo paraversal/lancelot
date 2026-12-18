@@ -214,6 +214,13 @@ pub fn run(s: &mut Service, command: &str, a: &Value) -> Result<Value> {
             Book::set_category_cost_centre,
         ),
 
+        "category_set_cost_centre_with_lines" => two(
+            s,
+            a,
+            ("category", "costCentre"),
+            Book::set_category_cost_centre_with_lines,
+        ),
+
         "plugin_records_apply" => two(s, a, ("plugin", "changes"), Book::apply_plugin_changes),
 
         "tier_add" => one(s, a, "draft", Book::add_tier),
